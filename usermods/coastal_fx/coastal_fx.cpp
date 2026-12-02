@@ -95,7 +95,7 @@ inline uint8_t bulbSize(uint8_t v) { return 1 + (v >> 5); }
 // What each strip draws can still differ (its own stars, leaves, duel, positions); the timing
 // is what's shared. The timelines are shared between boards too (see "house clock" below).
 enum : uint8_t {   // effect numbers for the shared timeline (not the WLED ids)
-  SX_STORM, SX_SUNRISE, SX_MARQUEE, SX_NEON, SX_JACKPOT, SX_ROULETTE, SX_CANDY, SX_AUTUMN, SX_STARWARS, SX_TRIP, SX_SEA
+  SX_STORM, SX_SUNRISE, SX_MARQUEE, SX_NEON, SX_JACKPOT, SX_ROULETTE, SX_CANDY, SX_AUTUMN, SX_STARWARS, SX_TRIP, SX_SEA, SX_XMAS
 };
 // Keys: a routine's key is its look number. Below 128 the routine's start is in house time
 // (strip.now); a routine timed on its effect's own clock uses 128 + its look.
@@ -3274,6 +3274,369 @@ void mode_underwater() {
 const char _data_underwater[] PROGMEM =
   "Underwater@Speed,Life,Look,,,My colors,Bubbles;!,!,!;;1;sx=110,ix=140,c1=255,o1=0,o2=0";
 
+// ================================================================ Christmas Eve (243)
+// The night before Christmas, in four looks picked with the Look slider (in fifths):
+//   0-50    Santa's Sleigh - a starry night with the moon up, and every so often Santa's sleigh flying
+//                            the whole way along: Rudolph's red nose out in front, the reindeer with
+//                            their bells glinting, the sleigh and Santa, and a trail of gold magic dust
+//                            twinkling away behind. Passing the moon, they cross it in silhouette
+//   51-101  Let It Snow    - snow drifting past the eaves in a soft blue night, the wind easing one way
+//                            and the other, and now and then a gust that whirls it all along
+//   102-152 Jingle Bells   - a bell choir: rows of red, green, gold, white and blue bells (low to high
+//                            along each row) ring out the chorus of Jingle Bells, shimmering as they
+//                            ring, with sleigh-bell glitter on the beat and a run up every bell to finish
+//   153-203 Silent Night   - a calm, deep blue sky full of twinkling stars, the Star of Bethlehem shining
+//                            warm and moving slowly across, a shooting star now and then
+//   204-255 Tour           - the four in turn, 36 s each, with a slow crossfade (the default)
+//   Speed (1x at 128; also the song's tempo), Magic (how many stars, flakes and sparkles, and how
+//   often the sleigh comes by)
+//   Checkbox "My colors": slot 1 = the sky, slots 2 and 3 = the magic dust, bells, star and snow
+//   Checkbox "Snow": snow falling over any look
+// The sleigh's flights, the song, the wind and the star follow a clock shared with the other strips
+// running Christmas Eve at the same Speed; the stars, flakes and sparkles are each strip's own. Run on
+// the Whole House segment, the sleigh flies all the way around the house.
+
+// Jingle Bells (J. Pierpont, 1857), the chorus: note (0 C, 1 D, 2 E, 3 F, 4 G), length in eighths
+const uint8_t XM_SONG[][2] = {
+  {2,2},{2,2},{2,4}, {2,2},{2,2},{2,4}, {2,2},{4,2},{0,3},{1,1}, {2,8},
+  {3,2},{3,2},{3,3},{3,1}, {3,2},{2,2},{2,2},{2,1},{2,1}, {2,2},{1,2},{1,2},{2,2}, {1,4},{4,4},
+  {2,2},{2,2},{2,4}, {2,2},{2,2},{2,4}, {2,2},{4,2},{0,3},{1,1}, {2,8},
+  {3,2},{3,2},{3,3},{3,1}, {3,2},{2,2},{2,2},{2,1},{2,1}, {4,2},{4,2},{3,2},{1,2}, {0,8},
+};
+constexpr uint8_t XM_NOTES = sizeof(XM_SONG) / 2;
+constexpr uint32_t XM_EIGHTH = 250;                     // ms of effect time: 120 beats a minute at 1x
+constexpr uint32_t XM_SONG_MS = 128 * XM_EIGHTH;        // 16 bars
+constexpr uint32_t XM_RUN_AT = XM_SONG_MS - 1000, XM_RUN_MS = 1500;   // the closing run, over the last note
+constexpr uint32_t XM_CYCLE = XM_SONG_MS + 2000;        // then a breath before it starts again
+const uint32_t XM_BELL[5] = {
+  RGBW32(255, 0, 8, 0),      // C red
+  RGBW32(0, 200, 20, 0),     // D green
+  RGBW32(255, 140, 0, 10),   // E gold
+  RGBW32(60, 30, 0, 200),    // F warm white (the W chip)
+  RGBW32(0, 60, 255, 0),     // G blue
+};
+constexpr uint8_t XM_FLAKES = 72, XM_DUST = 56, XM_SPARKS = 48;
+struct XmFlake { float x, v, age, life, r, tw; };
+struct XmBit { float x, v, age, life; uint8_t col; };  // a speck of magic dust, a spark, a glint
+struct XmasState {
+  uint32_t last, tt, sharedT, sleighAt, songAt;
+  float rem, flakeAcc, dustAcc, shootWait, shootX, shootV, shootAge, shootLife;
+  uint8_t look, nFlakes, nDust, nSpk, shootOn;
+  int16_t note;                                         // the note that rang last (to spark once per note)
+  int32_t beat;
+  XmFlake fl[XM_FLAKES];
+  XmBit du[XM_DUST];
+  XmBit sp[XM_SPARKS];
+};
+
+void mode_christmas_eve() {
+  const int len = SEGLEN;
+  if (len < 1 || !SEGENV.allocateData(sizeof(XmasState) + 2 * len * sizeof(Rgbw))) { staticFallback(); return; }
+  XmasState *st = reinterpret_cast<XmasState *>(SEGENV.data);
+  Rgbw *bufA = reinterpret_cast<Rgbw *>(SEGENV.data + sizeof(XmasState)), *bufB = bufA + len;
+  const uint32_t now = strip.now;
+  const uint32_t seed = 1 + SEGMENT.start * 7919u;
+  const float magic = SEGMENT.intensity / 255.0f;
+  const float sp = 0.25f + SEGMENT.speed / 170.0f;    // Speed 128 = real time
+  const float L = (float)len;
+  const float LK = max(1.0f, L / 70.0f), LR = sqrtf(LK);
+
+  if (SEGENV.call == 0) {
+    memset(st, 0, sizeof(XmasState));
+    st->last = now; st->tt = 60000; st->look = 255; st->note = -1; st->beat = -1;
+    st->shootWait = 3.0f + rnd01() * 6.0f;
+  }
+  float dt = (now - st->last) / 1000.0f;
+  st->last = now;
+  if (dt > 0.2f) dt = 0.2f;                           // paused: don't catch up
+  const float adv = dt * sp * 1000.0f + st->rem;
+  st->tt += (uint32_t)adv;
+  st->rem = adv - (uint32_t)adv;
+  const float fdt = dt * sp;
+  const uint32_t S = fxClock(SX_XMAS, SEGMENT.speed, sp, st->tt);
+  st->tt = S;
+  const bool rejoined = (int32_t)(S - st->sharedT) < 0 || S - st->sharedT > 1000;   // just started, or took another strip's time
+  st->sharedT = S;
+  auto ph = [&](uint32_t P) { return (S % P) / (float)P; };
+  auto wave = [&](uint32_t P, float off) { return sinf(6.2831853f * (ph(P) + off)); };
+  auto nq = [&](uint32_t k) { return (uint16_t)(S / k); };
+
+  // my colors: slot 1 the sky, slots 2-3 the lights
+  const bool mine = SEGMENT.check1;
+  const bool hasSky = mine && SEGCOLOR(0);
+  const Rgbw mySky = unpackC(SEGCOLOR(0));
+  Rgbw mc[2]; uint8_t nmc = 0;
+  if (mine) for (uint8_t k = 1; k < 3; k++) if (SEGCOLOR(k)) mc[nmc++] = unpackC(SEGCOLOR(k));
+  auto sky = [&](const Rgbw &def, float level) { return hasSky ? scaleC(mySky, level) : def; };
+
+  // which look (Tour: 36 s each with a 3 s crossfade; a look that just came up starts from the top)
+  const uint8_t lk = (uint16_t)SEGMENT.custom1 * 5 >> 8;   // 0 sleigh, 1 snow, 2 bells, 3 silent night, 4 tour
+  uint8_t a = lk, b = 255;
+  float kf = 1.0f;
+  if (lk == 4) {
+    const uint32_t per = 36000, f = now % per;
+    a = (now / per) % 4;
+    if (f < 3000) { b = (a + 3) % 4; kf = easeC(f / 3000.0f); }
+  }
+  const bool entered = a != st->look;
+  st->look = a;
+  // the sleigh's first flight comes a moment after the look comes up, the song starts from its first
+  // note; or both in step with a strip that's already running them
+  if (a == 0 || b == 0) st->sleighAt = fxMark(SX_XMAS, SK_OWN_CLOCK + 0, SEGMENT.speed, (entered && a == 0) || rejoined ? S : st->sleighAt);
+  if (a == 2 || b == 2) st->songAt = fxMark(SX_XMAS, SK_OWN_CLOCK + 2, SEGMENT.speed, (entered && a == 2) || rejoined ? S : st->songAt);
+
+  // a starry sky: stars on their own pixels, each twinkling (dens = share of pixels with a star)
+  auto stars = [&](Rgbw *buf, float dens, float bri, uint32_t twk) {
+    for (int i = 0; i < len; i++) {
+      if (h01(seed, i, 5) >= dens) continue;
+      const float b0 = 0.3f + 0.7f * h01(seed, i, 6);
+      const float t = perlin8((uint16_t)(i * 97 + seed), nq(twk)) / 255.0f;
+      const float tw = 0.25f + 0.75f * t * t;
+      buf[i] = addC(buf[i], scaleC(Rgbw{ 110, 120, 175, 28 }, b0 * tw * bri));
+    }
+  };
+  // darken the light behind something passing in front of it (the moon behind the reindeer)
+  auto shade = [&](Rgbw *buf, float x, float r, float k) {
+    if (k <= 0.002f) return;
+    const int i0 = max(0, (int)floorf(x - r * 2.2f)), i1 = min(len - 1, (int)ceilf(x + r * 2.2f));
+    for (int i = i0; i <= i1; i++) { const float d = (i - x) / r; buf[i] = scaleC(buf[i], 1.0f - k * expf(-d * d)); }
+  };
+  auto bits = [&](XmBit *arr, uint8_t &n, uint8_t cap, float x, float v, float life, uint8_t col) {
+    if (n >= cap) return;
+    XmBit &q = arr[n++]; q.x = x; q.v = v; q.age = 0; q.life = life; q.col = col;
+  };
+
+  // ---------------- Santa's Sleigh
+  auto sleigh = [&](Rgbw *buf) {
+    const Rgbw night = sky(Rgbw{ 0, 3, 24, 0 }, 0.3f);
+    const float moonX = L * (0.28f + 0.44f * h01(seed, 71, 1)), moonR = constrain(L / 110.0f, 1.0f, 1.7f);
+    auto moonAt = [&](float x) { const float d = fabsf(x - moonX) / moonR; return expf(-d * d * d * d); };
+    for (int i = 0; i < len; i++) {
+      const float n = perlin8((uint16_t)(i * 30 + seed), nq(90)) / 255.0f;
+      buf[i] = scaleC(night, 0.8f + 0.35f * n);
+      const float d = (i - moonX) / (moonR * 4.5f);
+      buf[i] = addC(buf[i], scaleC(Rgbw{ 22, 26, 50, 6 }, expf(-d * d)));        // moonlight in the sky
+      buf[i] = addC(buf[i], scaleC(Rgbw{ 120, 130, 175, 55 }, moonAt(i)));         // the moon
+    }
+    stars(buf, 0.05f + 0.1f * magic, 0.75f, 7);
+    // the flights: one every P (sooner with more Magic), alternately one way and the other
+    const float v = (11.0f + 4.0f * magic) * LR;                                    // pixels a second
+    const uint32_t P = (uint32_t)((34.0f - 16.0f * magic) * 1000.0f), lead = 1200;
+    const uint32_t u = S - st->sleighAt;
+    if (u >= lead) {
+      const uint32_t n = (u - lead) / P;
+      const float t = ((u - lead) % P) / 1000.0f;
+      const float span = L + 18.0f;
+      if (t * v < span) {
+        const float dir = (n & 1) ? -1.0f : 1.0f;
+        const float x0 = (dir > 0 ? -1.0f : L) + dir * t * v;                       // Rudolph's nose
+        auto at = [&](float back) { return x0 - dir * back; };
+        // the reindeer: Rudolph and four pairs behind him, galloping, bells glinting
+        for (uint8_t k = 0; k < 5; k++) {
+          const float rx = at(1.3f + k * 1.6f), m = moonAt(rx);
+          const float gal = 0.8f + 0.2f * sinf(6.2831853f * (S / 380.0f + k * 0.27f));
+          shade(buf, rx, 0.6f, 0.85f * m);
+          seaSplat(buf, len, rx, 0.55f, Rgbw{ 150, 45, 0, 0 }, 0.6f * gal * (1.0f - 0.85f * m));
+          const float bell = powf(max(0.0f, sinf(6.2831853f * (S / 520.0f + k * 0.31f))), 10.0f);
+          seaSplat(buf, len, rx + dir * 0.3f, 0.35f, Rgbw{ 255, 165, 15, 40 }, bell * (1.0f - 0.7f * m));
+        }
+        // Rudolph's nose, glowing even against the moon
+        const float glow = 0.85f + 0.15f * sinf(6.2831853f * S / 600.0f);
+        seaSplat(buf, len, x0, 1.8f, Rgbw{ 255, 0, 0, 0 }, 0.3f * glow);
+        seaSplat(buf, len, x0, 0.55f, Rgbw{ 255, 8, 0, 0 }, glow);
+        // the sleigh: gold runner curl, red sleigh, Santa (a touch of white trim), the sack of toys
+        const float sx = at(9.6f), m = moonAt(sx + dir * -1.5f);
+        shade(buf, at(10.9f), 1.4f, 0.85f * m);
+        const float lit = 1.0f - 0.8f * m;
+        seaSplat(buf, len, at(9.6f), 0.45f, Rgbw{ 255, 120, 0, 40 }, 0.9f * lit);
+        seaSplat(buf, len, at(10.6f), 0.6f, Rgbw{ 230, 0, 6, 0 }, lit);
+        seaSplat(buf, len, at(11.6f), 0.55f, Rgbw{ 255, 25, 20, 70 }, lit);
+        seaSplat(buf, len, at(12.6f), 0.55f, Rgbw{ 15, 90, 10, 0 }, 0.8f * lit);
+        // magic dust off the back of the sleigh
+        st->dustAcc += fdt * (20.0f + 35.0f * magic);
+        while (st->dustAcc >= 1.0f) {
+          st->dustAcc -= 1.0f;
+          const float r = rnd01();
+          bits(st->du, st->nDust, XM_DUST, at(13.2f) + (rnd01() - 0.5f) * 1.2f, -dir * v * (0.04f + 0.1f * rnd01()) + (rnd01() - 0.5f) * 1.2f,
+               0.8f + 1.6f * rnd01(), r < 0.6f ? 0 : (r < 0.85f ? 2 : 1));
+        }
+      }
+    }
+    for (uint8_t k = 0; k < st->nDust;) {
+      XmBit &q = st->du[k];
+      q.age += fdt; q.x += q.v * fdt; q.v *= expf(-0.8f * fdt);
+      if (q.age >= q.life) { st->du[k] = st->du[--st->nDust]; continue; }
+      const float e = q.age < 0.1f ? q.age / 0.1f : powf(1.0f - (q.age - 0.1f) / (q.life - 0.1f), 1.5f);
+      const float tw = 0.55f + 0.45f * sinf(q.age * 23.0f + k * 1.7f);
+      static const Rgbw DUST[3] = { { 255, 150, 20, 60 }, { 150, 150, 175, 120 }, { 255, 200, 110, 150 } };   // gold, white, pale gold
+      const Rgbw c = nmc ? mc[q.col % nmc] : DUST[q.col];
+      seaSplat(buf, len, q.x, 0.42f, c, e * tw);
+      k++;
+    }
+  };
+
+  // ---------------- Let It Snow (the flakes themselves are drawn over everything, below)
+  auto snowSky = [&](Rgbw *buf) {
+    const Rgbw night = sky(Rgbw{ 3, 9, 32, 0 }, 0.35f);
+    for (int i = 0; i < len; i++) {
+      const float n = perlin8((uint16_t)(i * 28 + seed + 7000), nq(70)) / 255.0f;
+      buf[i] = mixC(scaleC(night, 0.75f), addC(scaleC(night, 1.2f), Rgbw{ 5, 8, 14, 2 }), n);
+    }
+  };
+
+  // ---------------- Jingle Bells
+  auto bells = [&](Rgbw *buf) {
+    const uint8_t nBlk = (uint8_t)max(1, (int)lroundf(L / 30.0f));
+    const uint8_t nB = nBlk * 5;
+    const float gap = L / nB;
+    const uint32_t pos = (S - st->songAt) % XM_CYCLE;
+    // when each note last rang, and for how long
+    int32_t rung[5]; uint8_t held[5];
+    for (uint8_t p = 0; p < 5; p++) { rung[p] = -100000; held[p] = 2; }
+    int16_t cur = -1; uint32_t t0 = 0;
+    for (uint8_t k = 0; k < XM_NOTES; k++) {
+      const uint32_t at = t0 * XM_EIGHTH;
+      if (at > pos) break;
+      rung[XM_SONG[k][0]] = (int32_t)at; held[XM_SONG[k][0]] = XM_SONG[k][1]; cur = k;
+      t0 += XM_SONG[k][1];
+    }
+    for (int i = 0; i < len; i++) {
+      const float n = perlin8((uint16_t)(i * 33 + seed + 3000), nq(80)) / 255.0f;
+      buf[i] = scaleC(sky(Rgbw{ 1, 4, 20, 0 }, 0.25f), 0.8f + 0.35f * n);
+    }
+    // a new note: sparks fly off the bells that ring it
+    if (cur != st->note) {
+      if (cur >= 0 && pos < XM_SONG_MS) {
+        const uint8_t p = XM_SONG[cur][0];
+        for (uint8_t k = p; k < nB; k += 5) {
+          const uint8_t m = 1 + (uint8_t)(magic * 2.5f);
+          for (uint8_t j = 0; j < m; j++)
+            bits(st->sp, st->nSpk, XM_SPARKS, gap * (k + 0.5f), (rnd01() < 0.5f ? -1.0f : 1.0f) * (3.0f + 6.0f * rnd01()), 0.35f + 0.4f * rnd01(), p);
+        }
+      }
+      st->note = cur;
+    }
+    // sleigh-bell glitter on every beat while the song plays
+    const int32_t beat = pos < XM_SONG_MS ? (int32_t)(pos / (2 * XM_EIGHTH)) : -1;
+    if (beat != st->beat) {
+      if (beat >= 0) {
+        const uint8_t m = (uint8_t)((1.0f + 4.0f * magic) * LK);
+        for (uint8_t j = 0; j < m; j++) bits(st->sp, st->nSpk, XM_SPARKS, rnd01() * (L - 1), 0, 0.22f + 0.15f * rnd01(), 5);
+      }
+      st->beat = beat;
+    }
+    for (uint8_t k = 0; k < nB; k++) {
+      const uint8_t p = k % 5;
+      const float x = gap * (k + 0.5f);
+      const Rgbw c = nmc ? mc[p % nmc] : unpackC(XM_BELL[p]);
+      float e = 0, ta = 1.0f;
+      const float tr = ((int32_t)pos - rung[p]) / 1000.0f;
+      if (tr >= 0 && rung[p] >= 0) {
+        const float tau = 0.18f + 0.09f * held[p];
+        e = tr < 0.025f ? tr / 0.025f : expf(-(tr - 0.025f) / tau);
+        ta = tr;
+      }
+      // the closing run: every bell in turn, all along the strip
+      const float tg = ((int32_t)pos - (int32_t)(XM_RUN_AT + XM_RUN_MS * k / nB)) / 1000.0f;
+      if (tg >= 0) { const float g = tg < 0.025f ? tg / 0.025f : expf(-(tg - 0.025f) / 0.45f); if (g > e) { e = g; ta = tg; } }
+      e *= 0.8f + 0.2f * sinf(ta * 82.0f + k);                                     // the jingle as it rings
+      seaSplat(buf, len, x, 1.0f, c, 0.3f);                                         // the bell at rest
+      if (e > 0.003f) {
+        seaSplat(buf, len, x, min(2.8f, gap * 0.45f), c, 0.4f * e);
+        seaSplat(buf, len, x, 0.8f + 0.7f * e, mixC(c, Rgbw{ 255, 190, 110, 170 }, 0.5f * e), 1.1f * e);
+      }
+    }
+    for (uint8_t k = 0; k < st->nSpk;) {
+      XmBit &q = st->sp[k];
+      q.age += fdt; q.x += q.v * fdt;
+      if (q.age >= q.life) { st->sp[k] = st->sp[--st->nSpk]; continue; }
+      const float e = 1.0f - q.age / q.life;
+      const Rgbw c = q.col == 5 ? Rgbw{ 255, 175, 40, 80 } : mixC(nmc ? mc[q.col % nmc] : unpackC(XM_BELL[q.col]), Rgbw{ 255, 220, 160, 100 }, 0.35f);
+      seaSplat(buf, len, q.x, 0.4f, c, e * e * (q.col == 5 ? 0.85f : 1.0f));
+      k++;
+    }
+  };
+
+  // ---------------- Silent Night
+  auto silent = [&](Rgbw *buf) {
+    const Rgbw night = sky(Rgbw{ 1, 3, 26, 0 }, 0.3f);
+    for (int i = 0; i < len; i++) {
+      const float n = perlin8((uint16_t)(i * 26 + seed + 11000), nq(120)) / 255.0f;
+      buf[i] = mixC(scaleC(night, 0.8f), addC(night, Rgbw{ 7, 0, 8, 0 }), n);
+    }
+    stars(buf, 0.09f + 0.14f * magic, 0.9f, 11);
+    // the Star of Bethlehem, crossing very slowly one way, then back
+    const float f = ph(480000), tri = f < 0.5f ? f * 2.0f : 2.0f - f * 2.0f;
+    const float x = L * (0.1f + 0.8f * easeC(tri));
+    const float tw = 0.9f + 0.1f * wave(1700, 0) * wave(2300, 0.2f);
+    const Rgbw star = nmc ? mc[0] : Rgbw{ 255, 150, 40, 255 };
+    seaSplat(buf, len, x, 3.2f * LR, scaleC(star, 0.25f), 0.45f * tw);              // its glow over the sky
+    seaSplat(buf, len, x, 0.7f, star, tw);
+    for (int8_t s = -1; s <= 1; s += 2) {                                            // its rays, shimmering
+      const float rr = 2.4f + 0.5f * wave(2900, s * 0.25f);
+      const float ra = 0.25f + 0.2f * (perlin8((uint16_t)(s * 4000 + 9000), nq(9)) / 255.0f);
+      seaSplat(buf, len, x + s * rr * LR, 0.45f, mixC(star, Rgbw{ 120, 120, 160, 60 }, 0.4f), ra);
+    }
+    // a shooting star now and then
+    if (!st->shootOn) {
+      st->shootWait -= fdt;
+      if (st->shootWait <= 0 && L >= 12) {
+        st->shootOn = 1; st->shootAge = 0; st->shootLife = 0.6f + 0.5f * rnd01();
+        st->shootV = (rnd01() < 0.5f ? -1.0f : 1.0f) * (28.0f + 20.0f * rnd01()) * LR; st->shootX = rnd01() * L;
+      }
+    } else {
+      st->shootAge += fdt; st->shootX += st->shootV * fdt;
+      if (st->shootAge >= st->shootLife) { st->shootOn = 0; st->shootWait = (14.0f - 9.0f * magic) * (0.5f + rnd01()) / LR; }
+      else {
+        const float e = sinf(3.14159f * st->shootAge / st->shootLife), d = st->shootV > 0 ? 1.0f : -1.0f;
+        for (uint8_t t = 0; t < 7; t++) seaSplat(buf, len, st->shootX - d * t * 0.8f, 0.5f, Rgbw{ 160, 170, 230, 60 }, e * expf(-t * 0.45f));
+      }
+    }
+  };
+
+  auto render = [&](uint8_t which, Rgbw *buf) {
+    switch (which) { case 0: sleigh(buf); break; case 1: snowSky(buf); break; case 2: bells(buf); break; default: silent(buf); }
+  };
+  render(a, bufA);
+  if (b != 255) { render(b, bufB); for (int i = 0; i < len; i++) bufA[i] = mixC(bufB[i], bufA[i], kf); }
+
+  // ---------------- snow: Let It Snow's flakes, and the "Snow" checkbox on any look
+  const float snowLook = a == 1 ? (b == 255 ? 1.0f : kf) : (b == 1 ? 1.0f - kf : 0.0f);
+  const float snowAmt = max(snowLook, SEGMENT.check2 ? 0.75f : 0.0f);
+  // the wind (shared): easing one way and the other, and a gust every 22 s
+  const uint32_t GP = 22000;
+  const float gt = (S % GP) / 1000.0f;
+  const float gust = gt > 12.0f && gt < 17.0f ? powf(sinf(3.14159f * (gt - 12.0f) / 5.0f), 2.0f) : 0.0f;
+  const float wind = 1.2f * wave(26000, 0) + 0.7f * wave(11000, 0.3f) + ((S / GP) & 1 ? 1.0f : -1.0f) * 9.0f * LR * gust;
+  if (snowAmt > 0.0f || st->nFlakes) {
+    const float dens = (0.08f + 0.18f * magic) * (snowLook > 0.0f ? 1.0f : 0.55f) * (1.0f + 0.8f * gust);
+    if (snowAmt > 0.0f) st->flakeAcc += fdt * dens * L / 2.8f;
+    while (st->flakeAcc >= 1.0f) {
+      st->flakeAcc -= 1.0f;
+      if (st->nFlakes >= XM_FLAKES) continue;
+      XmFlake &q = st->fl[st->nFlakes++];
+      const float r = rnd01();
+      q.x = -3.0f + rnd01() * (L + 6.0f); q.v = (rnd01() - 0.5f) * 1.4f; q.age = 0;
+      q.life = 1.6f + 2.4f * rnd01(); q.r = 0.42f + 0.45f * r * r * r; q.tw = rnd01() * 6.2831853f;
+    }
+    const Rgbw flake = nmc ? mc[0] : Rgbw{ 150, 175, 255, 70 };
+    for (uint8_t k = 0; k < st->nFlakes;) {
+      XmFlake &q = st->fl[k];
+      q.age += fdt;
+      q.x += (wind * (0.7f + 0.5f * q.r) + q.v + 0.8f * sinf(q.age * 2.1f + q.tw)) * fdt;
+      if (q.age >= q.life || q.x < -6.0f || q.x > L + 5.0f) { st->fl[k] = st->fl[--st->nFlakes]; continue; }
+      float e = q.age < 0.35f ? easeC(q.age / 0.35f) : (q.age > q.life * 0.6f ? 1.0f - (q.age - q.life * 0.6f) / (q.life * 0.4f) : 1.0f);
+      e *= (0.85f + 0.15f * sinf(q.age * 7.0f + q.tw)) * (0.6f + 0.6f * (q.r - 0.42f) / 0.45f);
+      if (q.tw < 0.5f) e += 0.9f * expf(-powf((q.age - q.life * 0.5f) / 0.08f, 2.0f));   // one catching the light
+      seaSplat(bufA, len, q.x, q.r, flake, e * max(snowAmt, 0.3f));
+      k++;
+    }
+  }
+  for (int i = 0; i < len; i++) SEGMENT.setPixelColor(i, packC(bufA[i]));
+}
+const char _data_christmas_eve[] PROGMEM =
+  "Christmas Eve@Speed,Magic,Look,,,My colors,Snow;!,!,!;;1;sx=128,ix=150,c1=255,o1=0,o2=0";
+
 }  // namespace
 
 // ---------------------------------------------------------------- usermod
@@ -3315,6 +3678,7 @@ class CoastalFxUsermod : public Usermod {
     add(&mode_star_wars,         _data_star_wars);        // 240
     add(&mode_psychedelic,       _data_psychedelic);      // 241
     add(&mode_underwater,        _data_underwater);       // 242
+    add(&mode_christmas_eve,     _data_christmas_eve);    // 243
     hcSetup();
   }
 

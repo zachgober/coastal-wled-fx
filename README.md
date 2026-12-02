@@ -162,14 +162,39 @@ one strip. On a run that long the turtle glides in from the blue for a stretch a
 than taking two minutes to cross. The water, light and sway follow the effect's own clock, shared
 with the other strips; the fish, jellies and sparks are each strip's own.
 
+### Christmas Eve (id 243)
+
+![Christmas Eve](effect-preview-christmas-eve.png)
+
+*Time runs down, pixels across (the Whole House segment, 185 pixels): Santa's Sleigh, Let It Snow, Jingle Bells, Silent Night.*
+
+The night before Christmas, made for the Whole House segment (the whole roofline as one strip), and
+fine on any single strip.
+
+| Look (slider) | What it does |
+|---|---|
+| Santa's Sleigh (0–50) | A starry night with the moon up, and every 20–35 s Santa's sleigh flies the whole way along, one way and then back the other: Rudolph's red nose out in front, the reindeer galloping with their bells glinting gold, the red sleigh with Santa and his sack, and a trail of gold and white magic dust twinkling away behind. Passing the moon, they cross it in silhouette |
+| Let It Snow (51–101) | Snow drifting past the eaves in a soft blue night, the wind easing one way and the other, and every 22 s a gust that whirls it all along |
+| Jingle Bells (102–152) | A bell choir: rows of red, green, gold, warm white and blue bells (one row of five every 30 pixels, low note to high along each row) ring out the chorus of Jingle Bells, shimmering as they ring and throwing sparks, with sleigh-bell glitter on every beat and a run up every bell along the strip to finish. About 34 s at 1x, then again |
+| Silent Night (153–203) | A calm, deep blue sky full of twinkling stars, the Star of Bethlehem shining warm (the white chip) with shimmering rays and moving slowly across (about 4 minutes each way), and a shooting star now and then |
+| Tour (204–255, default) | The four in turn, 36 seconds each (long enough for the whole song), with a slow 3 s crossfade |
+
+Controls: Speed (1x at 128; it's also the song's tempo, 120 beats a minute at 1x), **Magic** (how
+many stars, flakes and sparkles, and how often the sleigh comes by), Look, **My colors** (slot 1 =
+the sky, slots 2–3 = the magic dust, bells, star and snow), **Snow** (snow falling over any look).
+The sleigh's flights, the song, the wind and the star follow the effect's own clock, shared with the
+other strips (and boards), so separate strips fly the sleigh, ring the same note and feel the same
+gust together; the stars, flakes and sparkles are each strip's own. Run on the Whole House segment,
+the sleigh flies all the way around the house.
+
 The Vegas effects use their own colors, so each one looks right the moment it's picked whatever
 the strip was showing before. Tick **My colors** to use color slots 1–3 instead (black slots are skipped).
 
 If a color slot is black the effect uses a default (red/green for the holiday effects,
 red/white/blue for fireworks, blue/teal for the ocean).
 
-Effect IDs on this build: **220–242** in the order above. The WLED Info page shows
-"Coastal FX: ids 220-242, strips in step" when the firmware is running.
+Effect IDs on this build: **220–243** in the order above. The WLED Info page shows
+"Coastal FX: ids 220-243, strips in step" when the firmware is running.
 
 ## Strips in step
 Every strip (segment) running the same effect at the same Speed keeps the same timing, however far
@@ -180,7 +205,7 @@ the patio and side strips.
 
 | Shared now | Effects |
 |---|---|
-| The effect's own clock | Star Wars (Hyperspace, Twin Suns), Candy Land, Autumn Harvest (Turning Leaves, Harvest Bulbs), Psychedelic, Underwater (the water, sunlight and sway) |
+| The effect's own clock | Star Wars (Hyperspace, Twin Suns), Candy Land, Autumn Harvest (Turning Leaves, Harvest Bulbs), Psychedelic, Underwater (the water, sunlight and sway), Christmas Eve (the sleigh's flights, the song, the wind, the star) |
 | When the routine started | Vegas Marquee (chase steps and routine changes), Neon Sign (animation), Sunrise, Hyperspace's 17 s cycle |
 | The rounds | Jackpot (the same game, reels stopping together, the payout together), Roulette (spins start together) |
 | The strikes | Lightning Storm: every strip flashes at once, each on its own section |
@@ -244,15 +269,15 @@ the home network (UDP port 21330, broadcast on the board's subnet).
    Leave "Ignore firmware validation" unchecked; each build uses the same release name as the boards it's for
    (ESP32 or ESP32_Ethernet). Forcing the plain ESP32 file onto an Ethernet board would turn its Ethernet off.
 3. The board reboots in about 30 s. Settings and presets are kept.
-4. Check Info: version 16.0.1, "Coastal FX: ids 220-242, strips in step", and a "Coastal FX sync"
+4. Check Info: version 16.0.1, "Coastal FX: ids 220-243, strips in step", and a "Coastal FX sync"
    line (once two or more boards have this build, it names the board keeping the house clock).
 5. Config → LED Preferences → **White management: Dual** (not Accurate). Accurate mode
    overwrites the warm-white channel these effects (and the Warm White preset) use.
 6. Restore `presets.json` from this folder (Config → Security & Updates → Restore presets)
-   for the holiday presets (30–47, 47 = Candy Land), the Vegas scenes (70–77), the *Vegas Night* playlist (79), the UCF Knights scenes (80–83) the fall scenes (84–87: Autumn Harvest, Falling Leaves, Turning Leaves, Harvest Bulbs) the Star Wars scenes (88–92: Star Wars, Lightsaber Duel, Blaster Fight, Hyperspace, Twin Suns) the Psychedelic scenes (93–97: Psychedelic, Lava Lamp, Oil Slick, Black Light, Melt) and the Underwater scenes (98–102: Underwater, Sunlit Shallows, Coral Reef, Jellyfish, Deep Sea),
+   for the holiday presets (30–47, 47 = Candy Land), the Vegas scenes (70–77), the *Vegas Night* playlist (79), the UCF Knights scenes (80–83) the fall scenes (84–87: Autumn Harvest, Falling Leaves, Turning Leaves, Harvest Bulbs) the Star Wars scenes (88–92: Star Wars, Lightsaber Duel, Blaster Fight, Hyperspace, Twin Suns) the Psychedelic scenes (93–97: Psychedelic, Lava Lamp, Oil Slick, Black Light, Melt) the Underwater scenes (98–102: Underwater, Sunlit Shallows, Coral Reef, Jellyfish, Deep Sea) and the Christmas Eve scenes (103–107: Christmas Eve, Santa's Sleigh, Let It Snow, Jingle Bells, Silent Night),
    plus the everyday ones. This replaces the board's preset list, so if you've saved new presets
    since, merge them first. (The Home app can add just the Vegas scenes without touching the rest:
-   Lights → the strip → Scenes → **Add Vegas scenes**, and the same for Candy Land, UCF Knights, Autumn Harvest, Star Wars, Psychedelic and Underwater.)
+   Lights → the strip → Scenes → **Add Vegas scenes**, and the same for Candy Land, UCF Knights, Autumn Harvest, Star Wars, Psychedelic, Underwater and Christmas Eve.)
 
 ## Changing an effect
 
