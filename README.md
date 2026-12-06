@@ -243,6 +243,27 @@ the home network (UDP port 21330, broadcast on the board's subnet).
 - The Info page shows a "Coastal FX sync" line: "keeping it for N other boards", "on 192.168.1.x's,
   N boards" or "on its own".
 
+## Strips next to each other as one (Roofline)
+Each segment draws its effect from its own first pixel, so strips that run on from each other
+(North, East and South round the roofline) break the pattern at every corner even when they share a
+look and the timing. A segment named **Roofline** fixes that. Make it span the strips (on the patio
+box: from North's first pixel to South's last) and the board runs it by itself:
+
+- Every segment inside Roofline's range is on with the same look (effect, speed, intensity, sliders,
+  checkboxes, palette, colors, brightness): Roofline takes that look and turns on. It's drawn after
+  them, so the pattern runs straight across the corners as one strip.
+- A strip is off or has a look of its own: Roofline goes off and each strip shows its own.
+- A segment that covers all of Roofline's range (Whole House) is on: Roofline stays off.
+- A new look reaches the strips one at a time (Home Assistant sets segments one after the other),
+  so while they're linked a difference has to last 2 s before they split; once they all have the new
+  look, Roofline takes it. Turning them all off splits them at once.
+- Don't set Roofline yourself: the board puts it back within a tenth of a second. Keep it out of
+  Home Assistant (disable its light) and out of saved presets' looks; the boot preset only needs its
+  bounds and name.
+- Roofline's changes don't count as a state change, so the board still knows which preset is showing.
+- The Info page shows a "Coastal FX link" line: "Roofline: one strip", "off (strips have their own
+  looks)", "off (a strip is off)", "off (Whole House is on)" and so on.
+
 ## Build (GitHub, no software to install)
 
 1. Create a new **private** repository on github.com, e.g. `coastal-wled-fx`.

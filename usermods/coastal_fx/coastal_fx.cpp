@@ -30,6 +30,10 @@
  *   Star Wars (240)  - Lightsaber Duel, Blaster Fight, Hyperspace, Twin Suns
  *   Psychedelic (241) - trippy and mellow: Lava Lamp, Oil Slick, Black Light, Melt
  *   Underwater (242) - under the sea: Sunlit Shallows, Coral Reef, Jellyfish, Deep Sea (made for FCOB strips)
+ *   Christmas Eve (243) - Santa's Sleigh, Let It Snow, Jingle Bells, Silent Night
+ *
+ * Roofline link: a segment named "Roofline" over strips that run on from each other makes them one
+ * strip whenever they're all on with the same look (see "Roofline link" at the end).
  *
  * Strips in step: every strip (segment) running the same effect at the same Speed keeps the
  * same timing, however far apart they were switched on: the clocks, tours, routines, game rounds
@@ -3637,6 +3641,105 @@ void mode_christmas_eve() {
 const char _data_christmas_eve[] PROGMEM =
   "Christmas Eve@Speed,Magic,Look,,,My colors,Snow;!,!,!;;1;sx=128,ix=150,c1=255,o1=0,o2=0";
 
+// ---------------------------------------------------------------- Roofline link
+// Strips that sit next to each other run as one when they share a look. Give the board a segment
+// named "Roofline" spanning them (on the patio box: North, East and South, 37 to the end). The
+// board runs it by itself; nobody needs to switch it:
+//   - every segment inside Roofline's range is on, with the same look  -> Roofline takes that look
+//     and turns on. It's drawn after them, so the pattern runs straight across the corners.
+//   - a strip is off or has its own look -> Roofline goes off and each strip shows its own.
+//   - a segment covering all of Roofline's range (Whole House) is on -> Roofline stays off.
+// Looks reach the strips one at a time (HA sets segments one by one), so while linked, a
+// difference has to last LK_HOLD_MS before the strips split; the moment they agree again Roofline
+// just takes the new look. All strips off splits at once.
+static const uint32_t LK_HOLD_MS = 2000;
+static uint32_t lkLast = 0;
+static uint32_t lkSince[32];          // per link segment: when its strips started to disagree (0 = they agree)
+static char lkStatus[80] = "";
+
+bool lkIsLink(const Segment &s) { return s.name && strcasecmp(s.name, "Roofline") == 0; }
+
+bool lkSameLook(const Segment &a, const Segment &b) {
+  return a.mode == b.mode && a.speed == b.speed && a.intensity == b.intensity &&
+         a.custom1 == b.custom1 && a.custom2 == b.custom2 && a.custom3 == b.custom3 &&
+         a.check1 == b.check1 && a.check2 == b.check2 && a.check3 == b.check3 &&
+         a.palette == b.palette && a.opacity == b.opacity && a.cct == b.cct && a.freeze == b.freeze &&
+         a.colors[0] == b.colors[0] && a.colors[1] == b.colors[1] && a.colors[2] == b.colors[2];
+}
+
+// no per-segment geometry that changes how a look draws (direction comes from the outputs)
+bool lkPlain(const Segment &s) {
+  return !s.reverse && !s.mirror && s.grouping <= 1 && s.spacing == 0 && s.offset == 0;
+}
+
+void lkCopy(Segment &to, const Segment &from) {
+  if (to.mode != from.mode) to.setMode(from.mode);   // restarts the effect; strips-in-step slots keep it in time
+  to.speed = from.speed;  to.intensity = from.intensity;
+  to.custom1 = from.custom1;  to.custom2 = from.custom2;  to.custom3 = from.custom3;
+  to.check1 = from.check1;  to.check2 = from.check2;  to.check3 = from.check3;
+  if (to.palette != from.palette) to.setPalette(from.palette);
+  for (unsigned k = 0; k < NUM_COLORS; k++) if (to.colors[k] != from.colors[k]) to.setColor(k, from.colors[k]);
+  if (to.opacity != from.opacity) to.setOpacity(from.opacity);
+  if (to.cct != from.cct) to.setCCT(from.cct);
+  to.freeze = from.freeze;
+  to.reverse = false;  to.mirror = false;
+  if (to.grouping > 1 || to.spacing || to.offset) to.setGeometry(to.start, to.stop, 1, 0, 0);
+}
+
+void lkLoop() {
+  const uint32_t ms = millis();
+  if (ms - lkLast < 100) return;
+  lkLast = ms;
+  lkStatus[0] = 0;
+  const unsigned n = strip.getSegmentsNum();
+  for (unsigned L = 0; L < n && L < 32; L++) {
+    Segment &lk = strip.getSegment(L);
+    if (!lk.isActive() || !lkIsLink(lk)) continue;
+    int first = -1;
+    unsigned members = 0, lit = 0, dark = 0;
+    bool covered = false, differ = false, plain = true;
+    for (unsigned i = 0; i < n; i++) {
+      if (i == L) continue;
+      const Segment &s = strip.getSegment(i);
+      if (!s.isActive()) continue;
+      if (s.start <= lk.start && s.stop >= lk.stop) { if (s.on) covered = true; continue; }   // Whole House
+      if (s.start < lk.start || s.stop > lk.stop) continue;                                   // not one of its strips
+      members++;
+      if (!s.on || s.opacity == 0) { dark++; continue; }
+      lit++;
+      if (!lkPlain(s)) plain = false;
+      if (first < 0) first = i;
+      else if (!lkSameLook(s, strip.getSegment(first))) differ = true;
+    }
+    const bool agree = members >= 2 && !dark && !differ && plain;
+    if (agree || lit == 0 || covered || !plain || members < 2) lkSince[L] = 0;
+    else if (!lkSince[L]) lkSince[L] = ms ? ms : 1;
+    // stay linked through a short disagreement while a new look reaches the strips one by one
+    const bool hold = lk.on && lkSince[L] && (ms - lkSince[L] < LK_HOLD_MS);
+    const bool want = !covered && (agree || hold);
+    const bool retake = want && agree && (!lkSameLook(lk, strip.getSegment(first)) || !lkPlain(lk));
+    if (want != (bool)lk.on || retake) {
+      // Roofline follows its strips, so its changes aren't a new state to report: keep stateChanged
+      // as it was (it would also make the board forget which preset is showing)
+      const bool sc = stateChanged;
+      strip.suspend();
+      strip.waitForIt();
+      if (retake) lkCopy(lk, strip.getSegment(first));
+      if (want != (bool)lk.on) lk.setOption(SEG_OPTION_ON, want);
+      strip.resume();
+      stateChanged = sc;
+    }
+    const char *why = want ? (hold ? "one strip (strips changing)" : "one strip")
+                    : covered ? "off (Whole House is on)"
+                    : members < 2 ? "off (needs 2 or more strips inside it)"
+                    : !plain ? "off (a strip is reversed or grouped)"
+                    : lit == 0 ? "off (strips off)"
+                    : dark ? "off (a strip is off)"
+                    : "off (strips have their own looks)";
+    snprintf(lkStatus, sizeof(lkStatus), "%s: %s", lk.name, why);
+  }
+}
+
 }  // namespace
 
 // ---------------------------------------------------------------- usermod
@@ -3682,8 +3785,9 @@ class CoastalFxUsermod : public Usermod {
     hcSetup();
   }
 
-  // the house clock: keeps this board's effects in step with the other boards
-  void loop() override { hcLoop(); }
+  // the house clock: keeps this board's effects in step with the other boards;
+  // the Roofline link: strips next to each other run as one when they share a look
+  void loop() override { hcLoop(); lkLoop(); }
 
   // Info page: shows which effect ids were assigned, to check presets against
   void addToJsonInfo(JsonObject &root) override {
@@ -3698,6 +3802,10 @@ class CoastalFxUsermod : public Usermod {
     hcStatus(clk, sizeof(clk));
     JsonArray row = user.createNestedArray(F("Coastal FX sync"));
     row.add(clk);
+    if (lkStatus[0]) {
+      JsonArray link = user.createNestedArray(F("Coastal FX link"));
+      link.add(lkStatus);
+    }
   }
 };
 
