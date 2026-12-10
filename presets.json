@@ -3,7 +3,7 @@
  "1": {
   "n": "Warm White",
   "on": true,
-  "bri": 200,
+  "bri": 255,
   "transition": 7,
   "seg": [
    {
@@ -177,7 +177,7 @@
  "4": {
   "n": "Coastal Blue",
   "on": true,
-  "bri": 170,
+  "bri": 255,
   "transition": 10,
   "seg": [
    {
@@ -235,7 +235,7 @@
  "5": {
   "n": "Sea Glass",
   "on": true,
-  "bri": 160,
+  "bri": 255,
   "transition": 10,
   "seg": [
    {
@@ -293,7 +293,7 @@
  "6": {
   "n": "Sunset",
   "on": true,
-  "bri": 150,
+  "bri": 255,
   "transition": 15,
   "seg": [
    {
@@ -351,7 +351,7 @@
  "7": {
   "n": "Ocean Waves",
   "on": true,
-  "bri": 170,
+  "bri": 255,
   "transition": 10,
   "seg": [
    {
@@ -373,7 +373,7 @@
  "8": {
   "n": "Aurora",
   "on": true,
-  "bri": 160,
+  "bri": 255,
   "transition": 10,
   "seg": [
    {
@@ -395,7 +395,7 @@
  "9": {
   "n": "Storm",
   "on": true,
-  "bri": 150,
+  "bri": 255,
   "transition": 10,
   "seg": [
    {
@@ -543,7 +543,7 @@
  "30": {
   "n": "Christmas",
   "on": true,
-  "bri": 180,
+  "bri": 255,
   "transition": 10,
   "seg": [
    {
@@ -607,7 +607,7 @@
  "31": {
   "n": "Christmas Twinkle",
   "on": true,
-  "bri": 180,
+  "bri": 255,
   "transition": 10,
   "seg": [
    {
@@ -671,7 +671,7 @@
  "32": {
   "n": "Candy Cane",
   "on": true,
-  "bri": 170,
+  "bri": 255,
   "transition": 10,
   "seg": [
    {
@@ -733,7 +733,7 @@
  "33": {
   "n": "Retro C9",
   "on": true,
-  "bri": 170,
+  "bri": 255,
   "transition": 10,
   "seg": [
    {
@@ -755,7 +755,7 @@
  "34": {
   "n": "Fourth of July",
   "on": true,
-  "bri": 200,
+  "bri": 255,
   "transition": 10,
   "seg": [
    {
@@ -819,7 +819,7 @@
  "35": {
   "n": "Stars and Stripes",
   "on": true,
-  "bri": 180,
+  "bri": 255,
   "transition": 10,
   "seg": [
    {
@@ -883,7 +883,7 @@
  "36": {
   "n": "Halloween",
   "on": true,
-  "bri": 170,
+  "bri": 255,
   "transition": 10,
   "seg": [
    {
@@ -947,7 +947,7 @@
  "37": {
   "n": "Valentine's",
   "on": true,
-  "bri": 160,
+  "bri": 255,
   "transition": 10,
   "seg": [
    {
@@ -1011,7 +1011,7 @@
  "38": {
   "n": "St. Patrick's",
   "on": true,
-  "bri": 170,
+  "bri": 255,
   "transition": 10,
   "seg": [
    {
@@ -1075,7 +1075,7 @@
  "39": {
   "n": "Ocean Swell",
   "on": true,
-  "bri": 170,
+  "bri": 255,
   "transition": 10,
   "seg": [
    {
@@ -1097,7 +1097,7 @@
  "40": {
   "n": "Lightning Storm",
   "on": true,
-  "bri": 200,
+  "bri": 255,
   "transition": 10,
   "seg": [
    {
@@ -1195,7 +1195,7 @@
  "44": {
   "n": "Boom Fireworks",
   "on": true,
-  "bri": 220,
+  "bri": 255,
   "transition": 0,
   "seg": [
    {
@@ -1227,7 +1227,7 @@
  "45": {
   "n": "Pool Shimmer",
   "on": true,
-  "bri": 200,
+  "bri": 255,
   "transition": 10,
   "seg": [
    {
@@ -1293,7 +1293,7 @@
  "46": {
   "n": "Northern Lights",
   "on": true,
-  "bri": 200,
+  "bri": 255,
   "transition": 15,
   "seg": [
    {
@@ -1359,7 +1359,7 @@
  "47": {
   "n": "Candy Land",
   "on": true,
-  "bri": 190,
+  "bri": 255,
   "transition": 10,
   "seg": [
    {
@@ -1425,7 +1425,7 @@
  "70": {
   "n": "Vegas Marquee",
   "on": true,
-  "bri": 200,
+  "bri": 255,
   "transition": 10,
   "seg": [
    {
@@ -1493,7 +1493,7 @@
  "71": {
   "n": "Neon Sign",
   "on": true,
-  "bri": 200,
+  "bri": 255,
   "transition": 10,
   "seg": [
    {
@@ -1559,7 +1559,7 @@
  "72": {
   "n": "Jackpot",
   "on": true,
-  "bri": 200,
+  "bri": 255,
   "transition": 10,
   "seg": [
    {
@@ -1623,7 +1623,7 @@
  "73": {
   "n": "Roulette",
   "on": true,
-  "bri": 200,
+  "bri": 255,
   "transition": 10,
   "seg": [
    {
@@ -1687,7 +1687,7 @@
  "74": {
   "n": "Dancing Fountains",
   "on": true,
-  "bri": 210,
+  "bri": 255,
   "transition": 10,
   "seg": [
    {
@@ -1755,7 +1755,7 @@
  "75": {
   "n": "Fountains to Music",
   "on": true,
-  "bri": 210,
+  "bri": 255,
   "transition": 10,
   "seg": [
    {
@@ -1823,7 +1823,7 @@
  "76": {
   "n": "Showgirl Sparkle",
   "on": true,
-  "bri": 190,
+  "bri": 255,
   "transition": 10,
   "seg": [
    {
@@ -1889,7 +1889,7 @@
  "77": {
   "n": "Vegas Sign",
   "on": true,
-  "bri": 210,
+  "bri": 255,
   "transition": 10,
   "seg": [
    {
@@ -1992,7 +1992,7 @@
  "80": {
   "n": "UCF Knights",
   "on": true,
-  "bri": 200,
+  "bri": 255,
   "transition": 7,
   "mainseg": 0,
   "seg": [
@@ -2061,7 +2061,7 @@
  "81": {
   "n": "UCF Charge On",
   "on": true,
-  "bri": 200,
+  "bri": 255,
   "transition": 7,
   "mainseg": 0,
   "seg": [
@@ -2130,7 +2130,7 @@
  "82": {
   "n": "UCF Bounce House",
   "on": true,
-  "bri": 200,
+  "bri": 255,
   "transition": 7,
   "mainseg": 0,
   "seg": [
@@ -2199,7 +2199,7 @@
  "83": {
   "n": "UCF Crowd Roar",
   "on": true,
-  "bri": 200,
+  "bri": 255,
   "transition": 7,
   "mainseg": 0,
   "seg": [
@@ -2268,7 +2268,7 @@
  "84": {
   "n": "Autumn Harvest",
   "on": true,
-  "bri": 190,
+  "bri": 255,
   "transition": 10,
   "mainseg": 0,
   "seg": [
@@ -2335,7 +2335,7 @@
  "85": {
   "n": "Falling Leaves",
   "on": true,
-  "bri": 190,
+  "bri": 255,
   "transition": 10,
   "mainseg": 0,
   "seg": [
@@ -2402,7 +2402,7 @@
  "86": {
   "n": "Turning Leaves",
   "on": true,
-  "bri": 190,
+  "bri": 255,
   "transition": 10,
   "mainseg": 0,
   "seg": [
@@ -2469,7 +2469,7 @@
  "87": {
   "n": "Harvest Bulbs",
   "on": true,
-  "bri": 190,
+  "bri": 255,
   "transition": 10,
   "mainseg": 0,
   "seg": [
@@ -2536,7 +2536,7 @@
  "88": {
   "n": "Star Wars",
   "on": true,
-  "bri": 200,
+  "bri": 255,
   "transition": 7,
   "mainseg": 0,
   "seg": [
@@ -2603,7 +2603,7 @@
  "89": {
   "n": "Lightsaber Duel",
   "on": true,
-  "bri": 200,
+  "bri": 255,
   "transition": 7,
   "mainseg": 0,
   "seg": [
@@ -2670,7 +2670,7 @@
  "90": {
   "n": "Blaster Fight",
   "on": true,
-  "bri": 200,
+  "bri": 255,
   "transition": 7,
   "mainseg": 0,
   "seg": [
@@ -2737,7 +2737,7 @@
  "91": {
   "n": "Hyperspace",
   "on": true,
-  "bri": 200,
+  "bri": 255,
   "transition": 7,
   "mainseg": 0,
   "seg": [
@@ -2804,7 +2804,7 @@
  "92": {
   "n": "Twin Suns",
   "on": true,
-  "bri": 200,
+  "bri": 255,
   "transition": 7,
   "mainseg": 0,
   "seg": [
@@ -2871,7 +2871,7 @@
  "93": {
   "n": "Psychedelic",
   "on": true,
-  "bri": 200,
+  "bri": 255,
   "transition": 7,
   "mainseg": 0,
   "seg": [
@@ -2938,7 +2938,7 @@
  "94": {
   "n": "Lava Lamp",
   "on": true,
-  "bri": 200,
+  "bri": 255,
   "transition": 7,
   "mainseg": 0,
   "seg": [
@@ -3005,7 +3005,7 @@
  "95": {
   "n": "Oil Slick",
   "on": true,
-  "bri": 200,
+  "bri": 255,
   "transition": 7,
   "mainseg": 0,
   "seg": [
@@ -3072,7 +3072,7 @@
  "96": {
   "n": "Black Light",
   "on": true,
-  "bri": 200,
+  "bri": 255,
   "transition": 7,
   "mainseg": 0,
   "seg": [
@@ -3139,7 +3139,7 @@
  "97": {
   "n": "Melt",
   "on": true,
-  "bri": 200,
+  "bri": 255,
   "transition": 7,
   "mainseg": 0,
   "seg": [
@@ -3206,7 +3206,7 @@
  "98": {
   "n": "Underwater",
   "on": true,
-  "bri": 200,
+  "bri": 255,
   "transition": 7,
   "mainseg": 0,
   "seg": [
@@ -3275,7 +3275,7 @@
  "99": {
   "n": "Sunlit Shallows",
   "on": true,
-  "bri": 200,
+  "bri": 255,
   "transition": 7,
   "mainseg": 0,
   "seg": [
@@ -3344,7 +3344,7 @@
  "100": {
   "n": "Coral Reef",
   "on": true,
-  "bri": 200,
+  "bri": 255,
   "transition": 7,
   "mainseg": 0,
   "seg": [
@@ -3413,7 +3413,7 @@
  "101": {
   "n": "Jellyfish",
   "on": true,
-  "bri": 200,
+  "bri": 255,
   "transition": 7,
   "mainseg": 0,
   "seg": [
@@ -3482,7 +3482,7 @@
  "102": {
   "n": "Deep Sea",
   "on": true,
-  "bri": 200,
+  "bri": 255,
   "transition": 7,
   "mainseg": 0,
   "seg": [
@@ -3551,7 +3551,7 @@
  "103": {
   "n": "Christmas Eve",
   "on": true,
-  "bri": 200,
+  "bri": 255,
   "transition": 7,
   "mainseg": 0,
   "seg": [
@@ -3620,7 +3620,7 @@
  "104": {
   "n": "Santa's Sleigh",
   "on": true,
-  "bri": 200,
+  "bri": 255,
   "transition": 7,
   "mainseg": 0,
   "seg": [
@@ -3689,7 +3689,7 @@
  "105": {
   "n": "Let It Snow",
   "on": true,
-  "bri": 200,
+  "bri": 255,
   "transition": 7,
   "mainseg": 0,
   "seg": [
@@ -3758,7 +3758,7 @@
  "106": {
   "n": "Jingle Bells",
   "on": true,
-  "bri": 200,
+  "bri": 255,
   "transition": 7,
   "mainseg": 0,
   "seg": [
@@ -3827,7 +3827,7 @@
  "107": {
   "n": "Silent Night",
   "on": true,
-  "bri": 200,
+  "bri": 255,
   "transition": 7,
   "mainseg": 0,
   "seg": [
