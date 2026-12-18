@@ -3742,6 +3742,149 @@ void lkLoop() {
 
 }  // namespace
 
+
+// ---------------------------------------------------------------- guard
+// Keeps the lights' setup safe when this board runs short of memory (Zach, 2026-12-17: the patio
+// board lost all six light sections at 7:31 AM and the lights stopped responding until they were
+// put back by hand). WLED, when its largest free block of memory stays under 14 KB, first sets every
+// section to Solid (15 s), then cuts them to one (30 s), then rebuilds the strip with none at all and
+// drops Wi-Fi for a moment (45 s). That last step is what happened.
+//
+// This guard keeps a copy of the lights' state (every section, its look, on/off, brightness) in the
+// chip's RTC memory, which survives a restart, refreshed a moment after each change. If the memory
+// stays low for 8 s, or the sections disappear, the board restarts cleanly (a few seconds dark) and
+// puts the copy back. The info page shows the memory and how often it has had to do this.
+// A restore that ends in another restart within a minute isn't tried a third time (no boot loop).
+namespace {
+
+#ifdef ARDUINO_ARCH_ESP32
+static constexpr uint32_t GD_MAGIC = 0x43465847;     // "CFXG"
+static constexpr size_t GD_SIZE = 3072;
+RTC_NOINIT_ATTR static uint32_t gdMagic;
+RTC_NOINIT_ATTR static uint16_t gdLen;
+RTC_NOINIT_ATTR static uint32_t gdSum;
+RTC_NOINIT_ATTR static char gdState[GD_SIZE];
+RTC_NOINIT_ATTR static uint32_t gdCountMagic;        // the counts below are valid
+RTC_NOINIT_ATTR static uint16_t gdRestores;          // restarts to recover since power-up
+RTC_NOINIT_ATTR static uint8_t gdLastWhy;            // 1: memory low, 2: sections gone
+RTC_NOINIT_ATTR static uint8_t gdTries;              // restores in a row that ended in another restart
+
+static uint32_t gdHash(const char *p, size_t n) {
+  uint32_t h = 2166136261u;
+  for (size_t i = 0; i < n; i++) { h ^= (uint8_t)p[i]; h *= 16777619u; }
+  return h;
+}
+#endif
+
+static struct Guard {
+  bool restore = false;                // a saved state to put back after this start
+  uint32_t snapAt = 0;                 // when to save the state (0: nothing pending)
+  uint32_t snapped = 0;                // when it was last saved
+  uint32_t tickAt = 0, upSince = 0;
+  uint8_t lowSecs = 0, lostSecs = 0, goodSegs = 0;
+  uint32_t lowest = 0xFFFFFFFF, now = 0;
+  bool rebooting = false;
+} gd;
+
+void gdSetup() {
+#ifdef ARDUINO_ARCH_ESP32
+  if (gdCountMagic != GD_MAGIC) { gdCountMagic = GD_MAGIC; gdRestores = 0; gdLastWhy = 0; gdTries = 0; }
+  gd.restore = gdMagic == GD_MAGIC && gdLen > 0 && gdLen < GD_SIZE && gdSum == gdHash(gdState, gdLen);
+  if (gd.restore && gdTries >= 2) gd.restore = false;      // it kept ending in a restart: start clean
+  if (!gd.restore) gdMagic = 0;
+#endif
+  gd.upSince = millis();
+  gd.snapAt = gd.upSince + 20000;                                 // a first copy once the boot preset is in
+}
+
+// save the lights' state (sections, looks, on/off, brightness) to RTC memory
+void gdSnap() {
+#ifdef ARDUINO_ARCH_ESP32
+  if (gd.restore || gd.rebooting) return;
+  if (gd.goodSegs >= 3 && strip.getSegmentsNum() <= 1) return;     // broken right now: keep the last good copy
+  if (!requestJSONBufferLock(JSON_LOCK_UNKNOWN)) { gd.snapAt = millis() + 2000; return; }
+  pDoc->clear();
+  JsonObject st = pDoc->to<JsonObject>();
+  serializeState(st, true, true, true);
+  st["on"] = bri > 0;
+  st["bri"] = bri > 0 ? bri : briLast;
+  gd.snapped = millis();
+  if (measureJson(*pDoc) >= GD_SIZE - 1) { releaseJSONBufferLock(); return; }   // too big to keep: leave the last copy
+  gdMagic = 0;                                                    // invalid while it's being written
+  const size_t n = serializeJson(*pDoc, gdState, GD_SIZE);
+  releaseJSONBufferLock();
+  if (n == 0 || n >= GD_SIZE - 1) return;
+  gdLen = (uint16_t)n;
+  gdSum = gdHash(gdState, n);
+  gdMagic = GD_MAGIC;
+#endif
+}
+
+void gdRestore() {
+#ifdef ARDUINO_ARCH_ESP32
+  gd.restore = false;
+  if (gdMagic != GD_MAGIC) return;
+  if (!requestJSONBufferLock(JSON_LOCK_UNKNOWN)) { gd.restore = true; return; }
+  pDoc->clear();
+  const DeserializationError err = deserializeJson(*pDoc, gdState, gdLen);
+  if (!err) {
+    gdTries++;
+    deserializeState(pDoc->as<JsonObject>(), CALL_MODE_DIRECT_CHANGE);
+  }
+  releaseJSONBufferLock();
+  gdMagic = 0;
+  gd.snapAt = millis() + 3000;                                    // and keep a fresh copy
+#endif
+}
+
+void gdReboot(uint8_t why) {
+#ifdef ARDUINO_ARCH_ESP32
+  if (gd.rebooting) return;
+  gd.rebooting = true;
+  gdRestores++;
+  gdLastWhy = why;
+  doReboot = true;                                                // WLED restarts cleanly in its loop
+#endif
+}
+
+void gdLoop() {
+  const uint32_t ms = millis();
+  // put the saved state back once the boot preset has set the sections up
+  if (gd.restore && ms - gd.upSince > 3000 && (strip.getSegmentsNum() > 1 || ms - gd.upSince > 10000)) gdRestore();
+  if (gd.snapAt && (int32_t)(ms - gd.snapAt) >= 0) { gd.snapAt = 0; gdSnap(); }
+  else if (!gd.snapAt && !gd.restore && ms - gd.snapped > 600000) gdSnap();     // and every 10 minutes anyway
+  if (ms - gd.tickAt < 1000) return;
+  gd.tickAt = ms;
+#ifdef ARDUINO_ARCH_ESP32
+  if (gdTries && ms - gd.upSince > 60000) gdTries = 0;           // a restore that stuck
+  const uint32_t heap = getContiguousFreeHeap();
+  gd.now = heap;
+  if (heap < gd.lowest) gd.lowest = heap;
+  gd.lowSecs = heap < MIN_HEAP_SIZE - 1024 ? (uint8_t)min(255, gd.lowSecs + 1) : 0;
+  const uint8_t segs = strip.getSegmentsNum();
+  if (ms - gd.upSince > 15000 && !gd.restore && segs > gd.goodSegs) gd.goodSegs = segs;
+  gd.lostSecs = gd.goodSegs >= 3 && segs <= 1 ? (uint8_t)min(255, gd.lostSecs + 1) : 0;
+  if (gd.lowSecs >= 8) gdReboot(1);
+  else if (gd.lostSecs >= 3) gdReboot(2);
+#endif
+}
+
+void gdStatus(char *out, size_t n) {
+#ifdef ARDUINO_ARCH_ESP32
+  const char *why = gdLastWhy == 1 ? "memory low" : gdLastWhy == 2 ? "sections gone" : "";
+  if (gdRestores)
+    snprintf_P(out, n, PSTR("memory %u KB free in one block (lowest %u KB); restored %u time%s since power-up (last: %s)"),
+               (unsigned)(gd.now / 1024), (unsigned)(gd.lowest / 1024), gdRestores, gdRestores == 1 ? "" : "s", why);
+  else
+    snprintf_P(out, n, PSTR("memory %u KB free in one block (lowest %u KB); no restores since power-up"),
+               (unsigned)(gd.now / 1024), (unsigned)(gd.lowest / 1024));
+#else
+  snprintf_P(out, n, PSTR("off on this chip"));
+#endif
+}
+
+}  // namespace
+
 // ---------------------------------------------------------------- usermod
 
 class CoastalFxUsermod : public Usermod {
@@ -3783,11 +3926,14 @@ class CoastalFxUsermod : public Usermod {
     add(&mode_underwater,        _data_underwater);       // 242
     add(&mode_christmas_eve,     _data_christmas_eve);    // 243
     hcSetup();
+    gdSetup();
   }
 
   // the house clock: keeps this board's effects in step with the other boards;
   // the Roofline link: strips next to each other run as one when they share a look
-  void loop() override { hcLoop(); lkLoop(); }
+  // the guard: keeps the lights' setup safe when memory runs low (see above)
+  void loop() override { hcLoop(); lkLoop(); gdLoop(); }
+  void onStateChange(uint8_t mode) override { gd.snapAt = millis() + 2000; }
 
   // Info page: shows which effect ids were assigned, to check presets against
   void addToJsonInfo(JsonObject &root) override {
@@ -3806,6 +3952,10 @@ class CoastalFxUsermod : public Usermod {
       JsonArray link = user.createNestedArray(F("Coastal FX link"));
       link.add(lkStatus);
     }
+    char g[140];
+    gdStatus(g, sizeof(g));
+    JsonArray guard = user.createNestedArray(F("Coastal FX guard"));
+    guard.add(g);
   }
 };
 

@@ -318,3 +318,20 @@ The mic is inside the sealed box, so test with real bangs (or a loud clap near t
 4. Raise **Cooldown** if one boom fires twice (echoes); lower it for rapid finales.
 5. Untick Show mic level. Pick any palette (Rainbow default; "Red & Blue" for the 4th).
 Without the mic module it launches random fireworks instead of going dark.
+
+## Guard: keeping the light sections when memory runs low
+
+WLED clears a board's segments when its largest free block of memory stays under 14 KB: after 15 s
+every segment goes to Solid, after 30 s there's one segment left, after 45 s the strip is rebuilt with
+none at all and Wi-Fi drops for a moment. The patio board hit the last step on 2026-12-05 and
+2026-12-17 (all six sections gone, lights not responding until they were put back by hand).
+
+The Coastal FX usermod now keeps a copy of the lights' state (every segment with its bounds and look,
+on/off, brightness) in the ESP32's RTC memory, refreshed 2 s after each change and every 10 minutes.
+If the largest free block stays under 14 KB for 8 s, or the segments drop to one or none, the board
+restarts cleanly and puts the copy back once the boot preset has set the segments up. A restore that
+ends in another restart within a minute isn't tried a third time.
+
+The info page row "Coastal FX guard" shows the largest free block now and its lowest since boot,
+and how many times the board has restarted to recover since power-up (and why: memory low or
+sections gone).
