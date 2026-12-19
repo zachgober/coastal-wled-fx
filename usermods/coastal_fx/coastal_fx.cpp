@@ -133,6 +133,19 @@ FxSync *fxSlot(uint8_t fx, uint8_t key, uint8_t speed, bool &fresh) {
   return spare;
 }
 
+// An effect's own clock in whole ms of effect time: moved on by this frame at the effect's speed
+// (sp 1 = real time), carrying the fraction in `rem` so it stays exact. A frame counts at most 0.2 s:
+// after a pause the effect carries on instead of catching up. Returns the frame's real seconds.
+float fxStep(uint32_t now, uint32_t &last, uint32_t &own, float &rem, float sp) {
+  float dt = (now - last) / 1000.0f;
+  last = now;
+  if (dt > 0.2f) dt = 0.2f;
+  const float adv = dt * sp * 1000.0f + rem;
+  own += (uint32_t)adv;
+  rem = adv - (uint32_t)adv;
+  return dt;
+}
+
 // The effect's clock (ms of effect time), shared by every strip running it at this Speed.
 // rate = effect ms per real ms; `mine` is this strip's own clock, used when no other strip is running.
 uint32_t fxClock(uint8_t fx, uint8_t speed, float rate, uint32_t mine) {
@@ -2190,12 +2203,7 @@ void mode_autumn_harvest() {
     memset(st, 0, sizeof(AutumnState));
     st->last = now; st->ct = 30000; st->nextRustle = 32.0f;
   }
-  float dt = (now - st->last) / 1000.0f;
-  st->last = now;
-  if (dt > 0.2f) dt = 0.2f;                          // paused: don't catch up
-  const float adv = dt * sp * 1000.0f + st->rem;
-  st->ct += (uint32_t)adv;
-  st->rem = adv - (uint32_t)adv;
+  const float dt = fxStep(now, st->last, st->ct, st->rem, sp);
   const float ft = st->ct / 1000.0f, fdt = dt * sp;
   // noise inputs from fall time, through uint32 so they wrap instead of overflowing the float conversion
   auto tq = [&](float k) { return (uint16_t)(uint32_t)(ft * k); };
@@ -2371,13 +2379,7 @@ void mode_star_wars() {
     s->last = now; s->st = 100000; s->look = 255; s->nextJedi = 4.0f; s->jediT = -1.0f;
     s->phase = SD_DARK; s->moveEnd = s->st + 600; s->c = mid; s->g = L * 0.3f;
   }
-  float dt = (now - s->last) / 1000.0f;
-  s->last = now;
-  if (dt > 0.2f) dt = 0.2f;
-  const float adv = dt * sp * 1000.0f + s->rem;
-  s->st += (uint32_t)adv;
-  s->rem = adv - (uint32_t)adv;
-  const float fdt = dt * sp;
+  const float fdt = fxStep(now, s->last, s->st, s->rem, sp) * sp;
   const uint32_t T = s->st;                           // this strip's own time: its duel and blaster fight
   // the time every strip running Star Wars at this Speed shares: Hyperspace and Twin Suns
   const uint32_t S = fxClock(SX_STARWARS, SEGMENT.speed, sp, s->st);
@@ -2735,13 +2737,7 @@ void mode_psychedelic() {
     memset(st, 0, sizeof(TripState));
     st->last = now; st->tt = 50000; st->nextSplat = 0.3f;
   }
-  float dt = (now - st->last) / 1000.0f;
-  st->last = now;
-  if (dt > 0.2f) dt = 0.2f;                          // paused: don't catch up
-  const float adv = dt * sp * 1000.0f + st->rem;
-  st->tt += (uint32_t)adv;
-  st->rem = adv - (uint32_t)adv;
-  const float fdt = dt * sp;
+  const float fdt = fxStep(now, st->last, st->tt, st->rem, sp) * sp;
   // the time shared with the other strips running Psychedelic at this Speed
   const uint32_t S = fxClock(SX_TRIP, SEGMENT.speed, sp, st->tt);
   st->tt = S;
@@ -2976,13 +2972,7 @@ void mode_underwater() {
     for (uint8_t k = 0; k < SEA_SCHOOLS; k++) { st->sch[k].on = 0; st->sch[k].wait = k < 3 ? -1.0f : rnd01() * 6.0f; }
     for (uint8_t k = 0; k < SEA_LANTERNS; k++) st->lan[k].wait = rnd01() * 4.0f;
   }
-  float dt = (now - st->last) / 1000.0f;
-  st->last = now;
-  if (dt > 0.2f) dt = 0.2f;                           // paused: don't catch up
-  const float adv = dt * sp * 1000.0f + st->rem;
-  st->tt += (uint32_t)adv;
-  st->rem = adv - (uint32_t)adv;
-  const float fdt = dt * sp;
+  const float fdt = fxStep(now, st->last, st->tt, st->rem, sp) * sp;
   const uint32_t S = fxClock(SX_SEA, SEGMENT.speed, sp, st->tt);
   st->tt = S;
   auto ph = [&](uint32_t P) { return (S % P) / (float)P; };
@@ -3350,13 +3340,7 @@ void mode_christmas_eve() {
     st->last = now; st->tt = 60000; st->look = 255; st->note = -1; st->beat = -1;
     st->shootWait = 3.0f + rnd01() * 6.0f;
   }
-  float dt = (now - st->last) / 1000.0f;
-  st->last = now;
-  if (dt > 0.2f) dt = 0.2f;                           // paused: don't catch up
-  const float adv = dt * sp * 1000.0f + st->rem;
-  st->tt += (uint32_t)adv;
-  st->rem = adv - (uint32_t)adv;
-  const float fdt = dt * sp;
+  const float fdt = fxStep(now, st->last, st->tt, st->rem, sp) * sp;
   const uint32_t S = fxClock(SX_XMAS, SEGMENT.speed, sp, st->tt);
   st->tt = S;
   const bool rejoined = (int32_t)(S - st->sharedT) < 0 || S - st->sharedT > 1000;   // just started, or took another strip's time
