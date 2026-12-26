@@ -76,6 +76,8 @@ jobs:
                     "Autumn Harvest@" "Star Wars@" "Psychedelic@" "Underwater@" "Christmas Eve@"; do
             if strings "$BIN" | grep -q "$fx"; then echo "ok: $fx"; else echo "MISSING: $fx"; missing=1; fi
           done
+          # Home Assistant must not see this as stock WLED, or it offers to replace it
+          if strings "$BIN" | grep -qx "zachgober/coastal-wled-fx" && ! strings "$BIN" | grep -qx "wled/WLED"; then echo "ok: source"; else echo "WRONG SOURCE in $BIN"; missing=1; fi
           { echo "$(basename $BIN): built $(date -u +%F' '%H:%MZ) from ${GITHUB_SHA::7}"; echo "Size: $(stat -c%s $BIN) bytes";
             echo "Release name: $(strings $BIN | grep -m1 -x -E 'ESP32(_Ethernet)?' || echo '?')"; echo; } >> out/build-info.txt
           done
