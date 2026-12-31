@@ -4009,6 +4009,7 @@ static struct Guard {
   uint8_t lowSecs = 0, lostSecs = 0, goodSegs = 0;
   uint32_t lowest = 0xFFFFFFFF, now = 0;
   bool rebooting = false;
+  bool updating = false;               // a firmware update is coming in: WLED clears the sections for it, leave them be
   bool dip = false, dipRestored = false;   // this start was a power dip; its lights were put back
   uint32_t fileSum = 0, fileAt = 0, fileDue = 0;   // the copy in flash: what's in it, when written, when due
 } gd;
@@ -4115,6 +4116,7 @@ void gdReboot(uint8_t why) {
 
 void gdLoop() {
   const uint32_t ms = millis();
+  if (gd.updating) return;
   // put the saved state back once the boot preset has set the sections up
   if (gd.restore && ms - gd.upSince > 3000 && (strip.getSegmentsNum() > 1 || ms - gd.upSince > 10000)) gdRestore();
   if (gd.snapAt && (int32_t)(ms - gd.snapAt) >= 0) { gd.snapAt = 0; gdSnap(); }
@@ -4204,6 +4206,10 @@ class CoastalFxUsermod : public Usermod {
   // the guard: keeps the lights' setup safe when memory runs low (see above)
   void loop() override { hcLoop(); lkLoop(); gdLoop(); }
   void onStateChange(uint8_t mode) override { gd.snapAt = millis() + 2000; }
+  // Until 2026-12-31 the guard took the cleared sections for the fault it watches for and restarted the board
+  // 3 s into every update, so a board with 3 or more sections (the patio box) could never take one.
+  // An update that fails leaves one section, and the guard then puts the lights back.
+  void onUpdateBegin(bool init) override { gd.updating = init; }
 
   // Info page: shows which effect ids were assigned, to check presets against
   void addToJsonInfo(JsonObject &root) override {
