@@ -3652,7 +3652,7 @@ const uint32_t NY_PARTY[6] = {
   RGBW32(190, 0, 255, 0),     // violet
   RGBW32(0, 230, 90, 0),      // green
 };
-constexpr float NY_LOAD = 0.6f;
+constexpr float NY_LOAD = 0.32f;
 constexpr int32_t NY_NONE = INT32_MIN;
 struct NyeState { uint32_t last, tt, showAt, sharedT; float rem; uint8_t look; };
 
@@ -3826,16 +3826,17 @@ void mode_new_years_eve() {
     show((int32_t)((S - st->showAt) % 62000UL) - 34000, 30000, 24000, true);
   }
   // A power cap: the count and the flash light the whole strip at once, and a dip in the supply would
-  // restart the board right at midnight. On average a pixel gets at most NY_LOAD of one chip at full
-  // (about 8 mA by WLED's estimate: some 700 mA for the patio box's 85 pixels).
+  // restart the board right at midnight. The patio box has restarted at 786 mA (WLED's estimate, with the
+  // 205 mA it counts when everything is dark) and run for hours at 588, so the effect stays under about 600
+  // there: on average a pixel gets at most NY_LOAD of one chip at full, after the board's brightness.
   float load = 0;
   for (int i = 0; i < len; i++) {
     const Rgbw c = unpackC(packC(buf[i]));
-    load += (c.r * c.r + c.g * c.g + c.b * c.b + c.w * c.w) / 65025.0f;     // (gamma makes it about the square)
+    for (const float v : { c.r, c.g, c.b, c.w }) { const float x = v / 255.0f; load += x * x * sqrtf(x); }   // gamma, about
     buf[i] = c;
   }
-  load /= len;
-  if (load > NY_LOAD) { const float k = sqrtf(NY_LOAD / load); for (int i = 0; i < len; i++) buf[i] = scaleC(buf[i], k); }
+  load *= strip.getBrightness() / 255.0f / len;
+  if (load > NY_LOAD) { const float k = powf(NY_LOAD / load, 0.4f); for (int i = 0; i < len; i++) buf[i] = scaleC(buf[i], k); }
   for (int i = 0; i < len; i++) SEGMENT.setPixelColor(i, packC(buf[i]));
 }
 const char _data_new_years_eve[] PROGMEM =
@@ -3973,6 +3974,12 @@ void lkLoop() {
 // stays low for 8 s, or the sections disappear, the board restarts cleanly (a few seconds dark) and
 // puts the copy back. The info page shows the memory and how often it has had to do this.
 // A restore that ends in another restart within a minute isn't tried a third time (no boot loop).
+//
+// Power dips (Zach, 2026-12-30: Lighthouse to Bright White, and the patio went dark): when the supply sags,
+// the chip restarts and RTC memory is lost with it, so the lights stayed off until somebody noticed. While
+// the lights are on, a copy is kept in flash too. After a restart the chip puts down to low voltage, the
+// lights come back by themselves at 60% of their brightness, once: the copy is taken out of flash first and
+// only written again after a while of running, so a supply that can't hold even that doesn't loop.
 namespace {
 
 #ifdef ARDUINO_ARCH_ESP32
@@ -4002,7 +4009,10 @@ static struct Guard {
   uint8_t lowSecs = 0, lostSecs = 0, goodSegs = 0;
   uint32_t lowest = 0xFFFFFFFF, now = 0;
   bool rebooting = false;
+  bool dip = false, dipRestored = false;   // this start was a power dip; its lights were put back
+  uint32_t fileSum = 0, fileAt = 0, fileDue = 0;   // the copy in flash: what's in it, when written, when due
 } gd;
+static const char GD_FILE[] = "/cfx-lights.json";
 
 void gdSetup() {
 #ifdef ARDUINO_ARCH_ESP32
@@ -4010,6 +4020,18 @@ void gdSetup() {
   gd.restore = gdMagic == GD_MAGIC && gdLen > 0 && gdLen < GD_SIZE && gdSum == gdHash(gdState, gdLen);
   if (gd.restore && gdTries >= 2) gd.restore = false;      // it kept ending in a restart: start clean
   if (!gd.restore) gdMagic = 0;
+  gd.dip = esp_reset_reason() == ESP_RST_BROWNOUT;
+  if (WLED_FS.exists(GD_FILE)) {
+    if (gd.dip && !gd.restore) {
+      File f = WLED_FS.open(GD_FILE, "r");
+      const size_t n = f ? f.size() : 0;
+      if (n > 0 && n < GD_SIZE && f.readBytes(gdState, n) == n) {
+        gdLen = (uint16_t)n; gdSum = gdHash(gdState, n); gdMagic = GD_MAGIC; gd.restore = true;
+      }
+      if (f) f.close();
+    }
+    WLED_FS.remove(GD_FILE);                                      // one go: written again once it runs
+  }
 #endif
   gd.upSince = millis();
   gd.snapAt = gd.upSince + 20000;                                 // a first copy once the boot preset is in
@@ -4035,6 +4057,27 @@ void gdSnap() {
   gdLen = (uint16_t)n;
   gdSum = gdHash(gdState, n);
   gdMagic = GD_MAGIC;
+  // flash wears, so: only a changed look, a while after the change, and at most every 5 minutes
+  if ((bri > 0 ? gdSum : 0) != gd.fileSum && !gd.fileDue) {
+    const uint32_t soon = gd.snapped + (gd.dip && millis() - gd.upSince < 120000 ? 120000 : 15000);
+    gd.fileDue = gd.fileAt && (int32_t)(gd.fileAt + 300000 - soon) > 0 && bri > 0 ? gd.fileAt + 300000 : soon;
+    if (!gd.fileDue) gd.fileDue = 1;
+  }
+#endif
+}
+
+// the copy in flash: the last one saved to RTC memory while the lights are on, none while they're off
+void gdFile() {
+#ifdef ARDUINO_ARCH_ESP32
+  gd.fileDue = 0;
+  if (gd.restore || gd.rebooting || gdMagic != GD_MAGIC) return;
+  if (bri == 0) { if (gd.fileSum) WLED_FS.remove(GD_FILE); gd.fileSum = 0; return; }
+  File f = WLED_FS.open(GD_FILE, "w");
+  if (!f) return;
+  const bool ok = f.write((const uint8_t *)gdState, gdLen) == gdLen;
+  f.close();
+  gd.fileAt = millis();
+  if (ok) gd.fileSum = gdSum; else { WLED_FS.remove(GD_FILE); gd.fileSum = 0; }
 #endif
 }
 
@@ -4047,6 +4090,11 @@ void gdRestore() {
   const DeserializationError err = deserializeJson(*pDoc, gdState, gdLen);
   if (!err) {
     gdTries++;
+    if (gd.dip) {                                                 // the supply couldn't hold it: come back dimmer
+      const int b = (*pDoc)["bri"] | 128;
+      (*pDoc)["bri"] = max(1, b * 6 / 10);
+      gd.dipRestored = true;
+    }
     deserializeState(pDoc->as<JsonObject>(), CALL_MODE_DIRECT_CHANGE);
   }
   releaseJSONBufferLock();
@@ -4071,6 +4119,7 @@ void gdLoop() {
   if (gd.restore && ms - gd.upSince > 3000 && (strip.getSegmentsNum() > 1 || ms - gd.upSince > 10000)) gdRestore();
   if (gd.snapAt && (int32_t)(ms - gd.snapAt) >= 0) { gd.snapAt = 0; gdSnap(); }
   else if (!gd.snapAt && !gd.restore && ms - gd.snapped > 600000) gdSnap();     // and every 10 minutes anyway
+  if (gd.fileDue && (int32_t)(ms - gd.fileDue) >= 0) gdFile();
   if (ms - gd.tickAt < 1000) return;
   gd.tickAt = ms;
 #ifdef ARDUINO_ARCH_ESP32
@@ -4096,6 +4145,7 @@ void gdStatus(char *out, size_t n) {
   else
     snprintf_P(out, n, PSTR("memory %u KB free in one block (lowest %u KB); no restores since power-up"),
                (unsigned)(gd.now / 1024), (unsigned)(gd.lowest / 1024));
+  if (gd.dip) { const size_t w = strlen(out); snprintf_P(out + w, n - w, gd.dipRestored ? PSTR("; LAST RESTART: LOW VOLTAGE, lights put back at 60%%") : PSTR("; LAST RESTART: LOW VOLTAGE")); }
 #else
   snprintf_P(out, n, PSTR("off on this chip"));
 #endif
@@ -4176,7 +4226,7 @@ class CoastalFxUsermod : public Usermod {
     nyeStatus(ny, sizeof(ny));
     JsonArray nye = user.createNestedArray(F("Coastal FX clock"));
     nye.add(ny);
-    char g[140];
+    char g[200];
     gdStatus(g, sizeof(g));
     JsonArray guard = user.createNestedArray(F("Coastal FX guard"));
     guard.add(g);
