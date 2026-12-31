@@ -216,6 +216,9 @@ The last ten seconds beat, the whole strip at once; then a white flash, a gold w
 Controls: Speed (1x at 128; the real countdown always runs in real time), **Sparkle** (bubbles, confetti,
 shells), Look, **My colors** (slot 1 = the ball and the gold, slots 2-3 = confetti and fireworks).
 
+**Power:** the effect holds itself to about 8 mA a pixel on average (WLED's estimate), so the count and the
+flash don't pull the supply down.
+
 **The time:** Tonight needs the board to know the time. If the board's time settings were never touched
 (internet time off, zone UTC), this firmware turns internet time on for US Eastern at start-up. The Info page
 shows the board's clock and how long until midnight ("Coastal FX clock").

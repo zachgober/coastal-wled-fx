@@ -3652,6 +3652,7 @@ const uint32_t NY_PARTY[6] = {
   RGBW32(190, 0, 255, 0),     // violet
   RGBW32(0, 230, 90, 0),      // green
 };
+constexpr float NY_LOAD = 0.6f;
 constexpr int32_t NY_NONE = INT32_MIN;
 struct NyeState { uint32_t last, tt, showAt, sharedT; float rem; uint8_t look; };
 
@@ -3800,7 +3801,7 @@ void mode_new_years_eve() {
       wash(gold, 0.035f * (1.0f - out));
     }
     if (t < 4.0f) {
-      wash(white, 1.15f * expf(-t * 2.6f));             // the flash
+      wash(Rgbw{ 90, 55, 25, 255 }, 1.15f * expf(-t * 1.9f));   // the flash, mostly the W chip (the most light for the power)
       const float front = t * max(C, 6.0f) / 1.1f;     // and a gold wave out to both ends
       for (int i = 0; i < len; i++) {
         const float back = front - fabsf(i - C);
@@ -3824,6 +3825,17 @@ void mode_new_years_eve() {
     st->showAt = fxMark(SX_NYE, SK_OWN_CLOCK + 0, SEGMENT.speed, entered || rejoined ? S : st->showAt);
     show((int32_t)((S - st->showAt) % 62000UL) - 34000, 30000, 24000, true);
   }
+  // A power cap: the count and the flash light the whole strip at once, and a dip in the supply would
+  // restart the board right at midnight. On average a pixel gets at most NY_LOAD of one chip at full
+  // (about 8 mA by WLED's estimate: some 700 mA for the patio box's 85 pixels).
+  float load = 0;
+  for (int i = 0; i < len; i++) {
+    const Rgbw c = unpackC(packC(buf[i]));
+    load += (c.r * c.r + c.g * c.g + c.b * c.b + c.w * c.w) / 65025.0f;     // (gamma makes it about the square)
+    buf[i] = c;
+  }
+  load /= len;
+  if (load > NY_LOAD) { const float k = sqrtf(NY_LOAD / load); for (int i = 0; i < len; i++) buf[i] = scaleC(buf[i], k); }
   for (int i = 0; i < len; i++) SEGMENT.setPixelColor(i, packC(buf[i]));
 }
 const char _data_new_years_eve[] PROGMEM =
