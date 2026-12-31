@@ -31,6 +31,7 @@
  *   Psychedelic (241) - trippy and mellow: Lava Lamp, Oil Slick, Black Light, Melt
  *   Underwater (242) - under the sea: Sunlit Shallows, Coral Reef, Jellyfish, Deep Sea (made for FCOB strips)
  *   Christmas Eve (243) - Santa's Sleigh, Let It Snow, Jingle Bells, Silent Night
+ *   New Year's Eve (244) - Ball Drop, Champagne, Fireworks, Tonight (counts down to the real midnight)
  *
  * Roofline link: a segment named "Roofline" over strips that run on from each other makes them one
  * strip whenever they're all on with the same look (see "Roofline link" at the end).
@@ -99,7 +100,7 @@ inline uint8_t bulbSize(uint8_t v) { return 1 + (v >> 5); }
 // What each strip draws can still differ (its own stars, leaves, duel, positions); the timing
 // is what's shared. The timelines are shared between boards too (see "house clock" below).
 enum : uint8_t {   // effect numbers for the shared timeline (not the WLED ids)
-  SX_STORM, SX_SUNRISE, SX_MARQUEE, SX_NEON, SX_JACKPOT, SX_ROULETTE, SX_CANDY, SX_AUTUMN, SX_STARWARS, SX_TRIP, SX_SEA, SX_XMAS
+  SX_STORM, SX_SUNRISE, SX_MARQUEE, SX_NEON, SX_JACKPOT, SX_ROULETTE, SX_CANDY, SX_AUTUMN, SX_STARWARS, SX_TRIP, SX_SEA, SX_XMAS, SX_NYE
 };
 // Keys: a routine's key is its look number. Below 128 the routine's start is in house time
 // (strip.now); a routine timed on its effect's own clock uses 128 + its look.
@@ -3625,6 +3626,227 @@ void mode_christmas_eve() {
 const char _data_christmas_eve[] PROGMEM =
   "Christmas Eve@Speed,Magic,Look,,,My colors,Snow;!,!,!;;1;sx=128,ix=150,c1=255,o1=0,o2=0";
 
+// ================================================================ New Year's Eve (244)
+// The ball drop, along the house. Two glittering halves of the ball set off from the two ends of the
+// strip and come together in the middle at midnight (on the Roofline segment that's the front of the
+// house), leaving a trail of gold behind them; the last ten seconds beat like a heart, the whole strip
+// at once; then a white-hot flash, a gold wave out to both ends, and fireworks.
+// Four looks, picked with the Look slider (in quarters):
+//   0-63    Ball Drop  - the whole show over and over: a 30 s drop, midnight, fireworks (62 s at 1x)
+//   64-127  Champagne  - gold with bubbles rising through it and confetti glinting
+//   128-191 Fireworks  - shells bursting all along the strip
+//   192-255 Tonight    - the real thing, on the real clock (the default): Champagne through the evening of
+//                        December 31, the ball waiting at the ends from 11 PM, a 60 s drop that lands at
+//                        midnight, ten minutes of fireworks, then Champagne with a shell now and then
+//                        through January 1. On any other day (or if the board doesn't know the time) it
+//                        plays Ball Drop
+//   Speed (1x at 128; the real countdown always runs in real time), Sparkle (bubbles, confetti, shells)
+//   Checkbox "My colors": slot 1 = the ball and the gold, slots 2 and 3 = confetti and fireworks
+// Everything is worked out from the time alone (no particles to keep), so every strip and every board
+// on the right time shows the same moment, and it needs little memory.
+const uint32_t NY_PARTY[6] = {
+  RGBW32(255, 150, 20, 60),   // gold
+  RGBW32(120, 130, 170, 200), // silver
+  RGBW32(255, 0, 20, 0),      // red
+  RGBW32(20, 60, 255, 0),     // blue
+  RGBW32(190, 0, 255, 0),     // violet
+  RGBW32(0, 230, 90, 0),      // green
+};
+constexpr int32_t NY_NONE = INT32_MIN;
+struct NyeState { uint32_t last, tt, showAt, sharedT; float rem; uint8_t look; };
+
+// The board's own clock: local time in seconds, 0 if it isn't set. `ms` gets the milliseconds.
+// (WLED's localTime moves once a second, a moment late, so only its distance from UTC is used.)
+uint32_t nyeLocal(uint16_t &ms) {
+  const Toki::Time t = toki.getTime();
+  ms = t.ms;
+  if (toki.getTimeSource() == TOKI_TS_NONE || t.sec < 1700000000UL) return 0;
+  const int32_t d = (int32_t)((uint32_t)localTime - t.sec);
+  return t.sec + ((d + (d < 0 ? -450 : 450)) / 900) * 900;
+}
+// ms from midnight on New Year's (before: negative), or NY_NONE on other days
+int32_t nyeMs() {
+  uint16_t ms;
+  const uint32_t lt = nyeLocal(ms);
+  if (!lt) return NY_NONE;
+  const int32_t day = (int32_t)(lt % 86400UL) * 1000 + ms;
+  if (month(lt) == 12 && ::day(lt) == 31) return day - 86400000;
+  if (month(lt) == 1 && ::day(lt) == 1) return day;
+  return NY_NONE;
+}
+
+void mode_new_years_eve() {
+  const int len = SEGLEN;
+  if (len < 1 || !SEGENV.allocateData(sizeof(NyeState) + len * sizeof(Rgbw))) { staticFallback(); return; }
+  NyeState *st = reinterpret_cast<NyeState *>(SEGENV.data);
+  Rgbw *buf = reinterpret_cast<Rgbw *>(SEGENV.data + sizeof(NyeState));
+  const uint32_t now = strip.now;
+  const float spark = SEGMENT.intensity / 255.0f;
+  const float sp = 0.25f + SEGMENT.speed / 170.0f;    // Speed 128 = real time
+  const float L = (float)len, C = (L - 1) * 0.5f;
+  const float LK = max(1.0f, L / 70.0f), LR = sqrtf(LK);
+  if (SEGENV.call == 0) { memset(st, 0, sizeof(NyeState)); st->last = now; st->tt = 60000; st->look = 255; }
+  fxStep(now, st->last, st->tt, st->rem, sp);
+  const uint32_t S = fxClock(SX_NYE, SEGMENT.speed, sp, st->tt);
+  st->tt = S;
+  const bool rejoined = (int32_t)(S - st->sharedT) < 0 || S - st->sharedT > 1000;
+  st->sharedT = S;
+
+  const bool mine = SEGMENT.check1;
+  const Rgbw gold = mine && SEGCOLOR(0) ? unpackC(SEGCOLOR(0)) : Rgbw{ 255, 125, 8, 45 };
+  const Rgbw white = { 255, 190, 110, 255 };
+  Rgbw mc[2]; uint8_t nmc = 0;
+  if (mine) for (uint8_t k = 1; k < 3; k++) if (SEGCOLOR(k)) mc[nmc++] = unpackC(SEGCOLOR(k));
+  auto party = [&](float h) { return nmc ? mc[(int)(h * 0.999f * nmc)] : unpackC(NY_PARTY[(int)(h * 5.999f)]); };
+  auto wash = [&](const Rgbw &c, float a) { if (a > 0.002f) for (int i = 0; i < len; i++) buf[i] = addC(buf[i], scaleC(c, a)); };
+
+  // ---------------- Champagne: gold, bubbles rising toward the strip's end, confetti. k = how strong
+  auto champagne = [&](float k) {
+    if (k <= 0.003f) return;
+    for (int i = 0; i < len; i++) {
+      const float n = perlin8((uint16_t)(i * 38), (uint16_t)(S / 9)) / 255.0f;
+      buf[i] = addC(buf[i], scaleC(gold, k * (0.05f + 0.34f * n * n)));
+      // confetti: each pixel gets a chance to glint every second and a half
+      const uint32_t u = S + (uint32_t)(h01(i, 3, 1) * 1500.0f), c = u / 1500;
+      if (h01(i, c, 2) < 0.025f + 0.11f * spark) {
+        const float a = (u % 1500) / 420.0f;
+        if (a < 1.0f) buf[i] = addC(buf[i], scaleC(party(h01(i, c, 4)), k * (1.0f - a) * (1.0f - a)));
+      }
+    }
+    const int nb = max(2, (int)(L * (0.07f + 0.13f * spark)));
+    for (int b = 0; b < nb; b++) {
+      const uint32_t P = 2600 + (uint32_t)(2600.0f * h01(b, 5, 1)), u = S + (uint32_t)(h01(b, 5, 2) * P), c = u / P;
+      const float a = (u % P) / (float)P;               // 0..1 over the bubble's life
+      const float x = h01(b, c, 6) * L * 1.05f - 3.0f + (3.0f + 9.0f * h01(b, c, 7)) * LR * a * a + 0.35f * sinf(a * 25.0f + b);
+      const float g = a < 0.12f ? a / 0.12f : (a > 0.94f ? 1.9f : 0.75f);        // it pops at the end
+      seaSplat(buf, len, x, a > 0.94f ? 0.75f : 0.45f, Rgbw{ 200, 130, 50, 170 }, k * g * 0.85f);
+    }
+  };
+
+  // ---------------- Fireworks: t ms into them. Each launcher fires shell after shell
+  auto fireworks = [&](uint32_t t, float busy, float k) {
+    if (k <= 0.003f) return;
+    const int n = max(2, (int)((2.0f + L / 26.0f) * (0.55f + 0.75f * spark) * busy + 0.5f));
+    for (int j = 0; j < n; j++) {
+      const uint32_t P = 1700 + (uint32_t)(1500.0f * h01(j, 11, 1)), off = (uint32_t)(P * h01(j, 11, 2));
+      if (t < off) continue;
+      const uint32_t c = (t - off) / P;
+      const float a = ((t - off) % P) / 1000.0f, life = 1.15f + 0.45f * h01(j, c, 12);
+      if (a >= life) continue;
+      const float x = h01(j, c, 13) * (L - 1), R = (4.0f + 6.5f * h01(j, c, 14)) * min(LR, 1.6f);
+      const float r = R * (1.0f - expf(-3.6f * a)), f = 1.0f - a / life;
+      const Rgbw col = party(h01(j, c, 15)), tip = mixC(col, white, 0.45f * f);
+      seaSplat(buf, len, x, 0.7f + 2.2f * a, white, k * expf(-a * 13.0f) * 1.4f);     // the burst
+      for (int s = -1; s <= 1; s += 2) seaSplat(buf, len, x + s * r, 0.6f, tip, k * f * 1.1f);
+      const int i0 = max(0, (int)ceilf(x - r)), i1 = min(len - 1, (int)(x + r));
+      for (int i = i0; i <= i1; i++) {                 // embers inside, crackling as they die
+        const float h = h01(i, c * 64 + j, (uint32_t)(a * 16.0f));
+        buf[i] = addC(buf[i], scaleC(col, k * f * f * (0.18f + (h > 0.55f ? 0.75f * h : 0.0f))));
+      }
+    }
+  };
+
+  // ---------------- one end's half of the ball: crystal panels turning through colors, p = 0 (the end) .. 1
+  auto ball = [&](float p, float k, float beat) {
+    if (k <= 0.003f) return;
+    const float r = 1.5f * LR;
+    for (int s = 0; s < 2; s++) {
+      const float x = s ? (L - 1) - p * C : p * C;
+      seaSplat(buf, len, x, r * 2.4f, gold, k * (0.16f + 0.2f * beat));
+      const int i0 = max(0, (int)floorf(x - r * 2.0f)), i1 = min(len - 1, (int)ceilf(x + r * 2.0f));
+      for (int i = i0; i <= i1; i++) {
+        const float d = (i - x) / r, g = expf(-d * d * d * d);
+        const uint32_t c = S / 260 + i * 3;             // each panel holds a color for a quarter second
+        const float h = h01(i, c, 21);
+        const Rgbw face = h > 0.45f ? white : party(h / 0.45f);
+        buf[i] = mixC(buf[i], scaleC(face, k * (0.6f + 0.25f * h + 0.35f * beat)), g * k);
+      }
+    }
+  };
+
+  // ---------------- the show: T = ms from midnight, D = how long the drop takes, W = when the fireworks end
+  auto show = [&](int32_t T, int32_t D, int32_t W, bool wait) {
+    if (T < -D) {                                       // before: champagne, the ball waiting at the ends
+      const float in = constrain((-D - T) / 2500.0f, 0.0f, 1.0f);
+      champagne(in);
+      if (wait) ball(0.0f, 0.75f + 0.25f * sinf((S % 3000) * 0.0020944f), 0.0f);
+      return;
+    }
+    if (T < 0) {
+      const float p = 1.0f + T / (float)D, fr = 1.0f - ((-T) % 1000) / 1000.0f;   // fr: 0..1 through this second
+      const float s = fr >= 1.0f ? 0.0f : fr, beat = expf(-4.5f * s);
+      const int left = (-T + 999) / 1000;               // seconds to go, as you'd count them
+      for (int i = 0; i < len; i++) {
+        const float q = 1.0f - fabsf(i - C) / max(C, 1.0f);      // 0 at the ends .. 1 in the middle
+        const float tw = h01(i, 31, 1);
+        buf[i] = Rgbw{ 0, 2, 16, 0 };
+        if (q > p) { if (tw < 0.16f) buf[i] = addC(buf[i], scaleC(Rgbw{ 70, 80, 130, 25 }, powf(perlin8((uint16_t)(i * 97), (uint16_t)(S / 4)) / 170.0f, 3.0f))); }
+        else {                                          // the trail: gold that glitters, brightest near the ball
+          const float n = perlin8((uint16_t)(i * 120), (uint16_t)(S / 3)) / 255.0f, near = expf(-(p - q) * 5.0f);
+          buf[i] = scaleC(gold, 0.1f + 0.3f * n * n + 0.35f * near * n);
+          const uint32_t c = (S + (uint32_t)(tw * 900.0f)) / 300;
+          if (h01(i, c, 32) < 0.05f + 0.1f * spark) buf[i] = addC(buf[i], scaleC(white, 0.55f));
+        }
+      }
+      if (left <= 10) wash(mixC(gold, white, (10 - left) / 12.0f), beat * (0.22f + 0.055f * (10 - left)));   // the count
+      ball(p, 1.0f, beat);
+      return;
+    }
+    const float t = T / 1000.0f;                        // midnight
+    const float out = constrain((T - W) / 4000.0f, 0.0f, 1.0f);
+    if (out > 0.0f) champagne(out);
+    if (out < 1.0f) {
+      fireworks(T, T < 30000 ? 1.6f : 1.0f, (1.0f - out) * constrain(t / 0.6f, 0.0f, 1.0f));
+      wash(gold, 0.035f * (1.0f - out));
+    }
+    if (t < 4.0f) {
+      wash(white, 1.15f * expf(-t * 2.6f));             // the flash
+      const float front = t * max(C, 6.0f) / 1.1f;     // and a gold wave out to both ends
+      for (int i = 0; i < len; i++) {
+        const float back = front - fabsf(i - C);
+        if (back > 0) buf[i] = addC(buf[i], scaleC(gold, expf(-back / (5.0f * LR)) * 0.9f + 0.3f * expf(-t * 1.2f)));
+      }
+    }
+  };
+
+  for (int i = 0; i < len; i++) buf[i] = Rgbw{ 0, 0, 0, 0 };
+  uint8_t lk = SEGMENT.custom1 >> 6;                    // 0 ball drop, 1 champagne, 2 fireworks, 3 tonight
+  const int32_t real = lk == 3 ? nyeMs() : NY_NONE;
+  if (lk == 3 && real == NY_NONE) lk = 0;
+  const bool entered = lk != st->look;
+  st->look = lk;
+  if (lk == 1) champagne(1.0f);
+  else if (lk == 2) { fireworks(S % 3600000UL + 4000, 1.0f, 1.0f); wash(gold, 0.03f); }
+  else if (lk == 3) {
+    show(real, 60000, 600000, real > -3600000);
+    if (real > 604000) fireworks((uint32_t)real, 0.3f, 0.8f);
+  } else {                                              // the show over and over, from the top when it comes up
+    st->showAt = fxMark(SX_NYE, SK_OWN_CLOCK + 0, SEGMENT.speed, entered || rejoined ? S : st->showAt);
+    show((int32_t)((S - st->showAt) % 62000UL) - 34000, 30000, 24000, true);
+  }
+  for (int i = 0; i < len; i++) SEGMENT.setPixelColor(i, packC(buf[i]));
+}
+const char _data_new_years_eve[] PROGMEM =
+  "New Year's Eve@Speed,Sparkle,Look,,,My colors;!,!,!;;1;sx=128,ix=150,c1=255,o1=0";
+
+// "Tonight" needs the real time. If the board's time settings were never touched (internet time off,
+// time zone UTC), turn internet time on for US Eastern; anything set in WLED's Time settings stays.
+void nyeSetup() {
+  if (ntpEnabled || currentTimezone != 0 || utcOffsetSecs != 0) return;
+  ntpEnabled = true;
+  currentTimezone = 4;                                  // WLED's list: 4 = US-EST/EDT
+}
+// for the Info page
+void nyeStatus(char *out, size_t n) {
+  uint16_t ms;
+  const uint32_t lt = nyeLocal(ms);
+  if (!lt) { snprintf_P(out, n, PSTR("no time yet (needs internet time)")); return; }
+  const int32_t T = nyeMs();
+  const int h = hour(lt) % 12 ? hour(lt) % 12 : 12;
+  int w = snprintf_P(out, n, PSTR("%d:%02d:%02d %s"), h, minute(lt), second(lt), hour(lt) < 12 ? "AM" : "PM");
+  if (T != NY_NONE && T < 0) snprintf_P(out + w, n - w, PSTR(", midnight in %d h %d min"), (int)(-T / 3600000), (int)(-T / 60000 % 60));
+}
+
 // ---------------------------------------------------------------- Roofline link
 // Strips that sit next to each other run as one when they share a look. Give the board a segment
 // named "Roofline" spanning them (on the patio box: North, East and South, 37 to the end). The
@@ -3909,6 +4131,8 @@ class CoastalFxUsermod : public Usermod {
     add(&mode_psychedelic,       _data_psychedelic);      // 241
     add(&mode_underwater,        _data_underwater);       // 242
     add(&mode_christmas_eve,     _data_christmas_eve);    // 243
+    add(&mode_new_years_eve,     _data_new_years_eve);    // 244
+    nyeSetup();
     hcSetup();
     gdSetup();
   }
@@ -3936,6 +4160,10 @@ class CoastalFxUsermod : public Usermod {
       JsonArray link = user.createNestedArray(F("Coastal FX link"));
       link.add(lkStatus);
     }
+    char ny[60];
+    nyeStatus(ny, sizeof(ny));
+    JsonArray nye = user.createNestedArray(F("Coastal FX clock"));
+    nye.add(ny);
     char g[140];
     gdStatus(g, sizeof(g));
     JsonArray guard = user.createNestedArray(F("Coastal FX guard"));

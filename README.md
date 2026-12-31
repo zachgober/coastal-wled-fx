@@ -196,6 +196,30 @@ red/white/blue for fireworks, blue/teal for the ocean).
 Effect IDs on this build: **220–243** in the order above. The WLED Info page shows
 "Coastal FX: ids 220-243, strips in step" when the firmware is running.
 
+### New Year's Eve (id 244)
+
+![New Year's Eve](effect-preview-new-years-eve.png)
+
+*Time runs down, pixels across: the last 75 seconds of the year and the first 25 of the next, on the Roofline segment (left) and the patio strip (right).*
+
+The ball drop, along the house. Two glittering halves of the ball set off from the two ends of the strip and
+meet in the middle at midnight (on the Roofline segment that's the front of the house), leaving a gold trail.
+The last ten seconds beat, the whole strip at once; then a white flash, a gold wave out to both ends, and fireworks.
+
+| Look (slider) | What it does |
+|---|---|
+| Ball Drop (0-63) | The whole show over and over: a 30 s drop, midnight, fireworks. 62 s at 1x |
+| Champagne (64-127) | Gold, with bubbles rising through it and confetti glinting |
+| Fireworks (128-191) | Shells bursting all along the strip |
+| Tonight (192-255, default) | On the real clock: Champagne through December 31, the ball waiting at the ends from 11 PM, a 60 s drop that lands at midnight, ten minutes of fireworks, then Champagne with a shell now and then through January 1. On other days, or without the time, it plays Ball Drop |
+
+Controls: Speed (1x at 128; the real countdown always runs in real time), **Sparkle** (bubbles, confetti,
+shells), Look, **My colors** (slot 1 = the ball and the gold, slots 2-3 = confetti and fireworks).
+
+**The time:** Tonight needs the board to know the time. If the board's time settings were never touched
+(internet time off, zone UTC), this firmware turns internet time on for US Eastern at start-up. The Info page
+shows the board's clock and how long until midnight ("Coastal FX clock").
+
 ## Strips in step
 Every strip (segment) running the same effect at the same Speed keeps the same timing, however far
 apart they were switched on or set (one group and then the other, one after the other from Home
@@ -205,7 +229,8 @@ the patio and side strips.
 
 | Shared now | Effects |
 |---|---|
-| The effect's own clock | Star Wars (Hyperspace, Twin Suns), Candy Land, Autumn Harvest (Turning Leaves, Harvest Bulbs), Psychedelic, Underwater (the water, sunlight and sway), Christmas Eve (the sleigh's flights, the song, the wind, the star) |
+| The real clock | New Year's Eve (Tonight) |
+| The effect's own clock | Star Wars (Hyperspace, Twin Suns), Candy Land, Autumn Harvest (Turning Leaves, Harvest Bulbs), Psychedelic, Underwater (the water, sunlight and sway), Christmas Eve (the sleigh's flights, the song, the wind, the star), New Year's Eve (Ball Drop's show, Champagne, Fireworks) |
 | When the routine started | Vegas Marquee (chase steps and routine changes), Neon Sign (animation), Sunrise, Hyperspace's 17 s cycle |
 | The rounds | Jackpot (the same game, reels stopping together, the payout together), Roulette (spins start together) |
 | The strikes | Lightning Storm: every strip flashes at once, each on its own section |
@@ -298,7 +323,7 @@ box: from North's first pixel to South's last) and the board runs it by itself:
    for the holiday presets (30–47, 47 = Candy Land), the Vegas scenes (70–77), the *Vegas Night* playlist (79), the UCF Knights scenes (80–83) the fall scenes (84–87: Autumn Harvest, Falling Leaves, Turning Leaves, Harvest Bulbs) the Star Wars scenes (88–92: Star Wars, Lightsaber Duel, Blaster Fight, Hyperspace, Twin Suns) the Psychedelic scenes (93–97: Psychedelic, Lava Lamp, Oil Slick, Black Light, Melt) the Underwater scenes (98–102: Underwater, Sunlit Shallows, Coral Reef, Jellyfish, Deep Sea) and the Christmas Eve scenes (103–107: Christmas Eve, Santa's Sleigh, Let It Snow, Jingle Bells, Silent Night),
    plus the everyday ones. This replaces the board's preset list, so if you've saved new presets
    since, merge them first. (The Home app can add just the Vegas scenes without touching the rest:
-   Lights → the strip → Scenes → **Add Vegas scenes**, and the same for Candy Land, UCF Knights, Autumn Harvest, Star Wars, Psychedelic, Underwater and Christmas Eve.)
+   Lights → the strip → Scenes → **Add Vegas scenes**, and the same for Candy Land, UCF Knights, Autumn Harvest, Star Wars, Psychedelic, Underwater, Christmas Eve and New Year's Eve.)
 
 ## Changing an effect
 
