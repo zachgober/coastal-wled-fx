@@ -229,7 +229,7 @@ bool fxRound(uint8_t fx, uint8_t speed, uint32_t &start, bool over, uint32_t lat
 #endif
 constexpr uint16_t HC_PORT = 21330;
 constexpr uint8_t HC_VER = 1;
-enum : uint8_t { HC_HELLO = 1, HC_PING = 2, HC_PONG = 3 };
+enum : uint8_t { HC_HELLO = 1, HC_PING = 2, HC_PONG = 3, HC_BOOM = 4 };
 constexpr uint32_t HC_GONE_MS = 3500;                  // a board not heard from for this long has gone
 constexpr int32_t HC_JUMP_MS = 250;                    // further off than this: jump instead of easing
 constexpr uint8_t HC_PEERS = 8;
@@ -265,6 +265,11 @@ static struct HouseClock {
   uint8_t ns = 0, nextSmp = 0;
   int32_t err = 0;                                     // last measured offset from the keeper (ms)
 } hc;
+
+// Boom Fireworks on several boards: a bang one board's mic hears goes to the others (t1 = its power),
+// so every strip bursts whichever mic was nearest. The effect sets `out`; hcLoop sends it.
+static struct { uint8_t out, power, n; uint32_t outAt, at; } hcBoom = {};   // n counts the bangs received
+constexpr uint32_t BOOM_FRESH_MS = 300;                // a bang from another board older than this is stale
 
 inline uint32_t hcNow() { return millis() + hc.tb; }
 inline uint32_t hcAge() { return hc.age + (millis() - hc.ageAt) / 100; }
@@ -433,6 +438,10 @@ void hcReceive() {
     if (memcmp(h.magic, "CFXS", 4) || h.ver != HC_VER || !memcmp(h.mac, hc.mac, 6)) continue;
     if (h.type == HC_PING) { hcSend(HC_PONG, from, port, nullptr, 0, h.t1, rx); continue; }
     if (h.type == HC_PONG) { hcPong(h, rxMs); continue; }
+    if (h.type == HC_BOOM) {
+      if (h.t1) { hcBoom.power = (uint8_t)min(h.t1, (uint32_t)255); hcBoom.at = rxMs; hcBoom.n++; }
+      continue;
+    }
     if (h.type != HC_HELLO) continue;
     HcPeer *p = hcPeer(h.mac);
     if (!p) continue;
@@ -492,6 +501,10 @@ void hcLoop() {
   } else if (!on && hc.up) { hc.udp.stop(); hc.up = false; }
   if (hc.up) {
     hcReceive();
+    if (hcBoom.out) {                                  // straight to each board: Wi-Fi holds broadcasts back
+      for (const auto &p : hcPeers) if (peerUp(p)) hcSend(HC_BOOM, p.ip, HC_PORT, nullptr, 0, hcBoom.out, 0);
+      hcBoom.out = 0;
+    }
     hcElect();
     const uint32_t ms = millis();
     if (hc.leader >= 0 && ms - hc.pingAt >= (!hc.synced || hc.ns < 4 ? 250u : 2000u)) {
@@ -844,6 +857,7 @@ const char _data_sunrise[] PROGMEM = "Sunrise@Minutes,,,,,Sunset;;;1;sx=60,o1=0"
 //   Fade         - how long trails linger
 //   Cooldown     - minimum time between triggers (stops one boom echoing into many)
 //   Big-boom flash, Show mic level (tuning aid: a level meter on the first pixels)
+// Boards running it share what they hear, so a bang near one sets off all of them.
 // Without the mic (AudioReactive off) it launches at random so it is never just dark.
 
 struct Boom {
@@ -860,6 +874,7 @@ struct BoomState {
   uint32_t lastBoom;  // ms of the last trigger
   uint32_t flashUntil;
   uint32_t lastStep;
+  uint8_t  heard;     // bangs from other boards already dealt with (hcBoom.n)
 };
 constexpr uint8_t MAX_BOOMS = 12;
 
@@ -892,7 +907,7 @@ void mode_boom_fireworks() {
   BoomState *st = reinterpret_cast<BoomState *>(SEGENV.data);
   Boom *booms = reinterpret_cast<Boom *>(SEGENV.data + sizeof(BoomState));
 
-  if (SEGENV.call == 0) { SEGMENT.fill(BLACK); st->floor = 20.0f; }
+  if (SEGENV.call == 0) { SEGMENT.fill(BLACK); st->floor = 20.0f; st->heard = hcBoom.n; }
 
   // ---- listen
   um_data_t *um = nullptr;
@@ -926,6 +941,14 @@ void mode_boom_fireworks() {
     }
   } else if (hw_random8() < 3 && now - st->lastBoom > 400) {
     power = hw_random8(60, 255);   // demo mode
+  }
+  if (power && haveMic && millis() - hcBoom.outAt > 60) {               // tell the other boards (once, not per segment)
+    hcBoom.out = power; hcBoom.outAt = millis();
+  }
+  // a bang another board heard; if this board heard it too, the cooldown drops the second one
+  if (st->heard != hcBoom.n) {
+    st->heard = hcBoom.n;
+    if (!power && millis() - hcBoom.at < BOOM_FRESH_MS && now - st->lastBoom > cooldown) power = hcBoom.power;
   }
   if (power) {
     st->lastBoom = now;
