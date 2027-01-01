@@ -229,7 +229,7 @@ bool fxRound(uint8_t fx, uint8_t speed, uint32_t &start, bool over, uint32_t lat
 #endif
 constexpr uint16_t HC_PORT = 21330;
 constexpr uint8_t HC_VER = 1;
-enum : uint8_t { HC_HELLO = 1, HC_PING = 2, HC_PONG = 3, HC_BOOM = 4 };
+enum : uint8_t { HC_HELLO = 1, HC_PING = 2, HC_PONG = 3, HC_BANG = 4 };
 constexpr uint32_t HC_GONE_MS = 3500;                  // a board not heard from for this long has gone
 constexpr int32_t HC_JUMP_MS = 250;                    // further off than this: jump instead of easing
 constexpr uint8_t HC_PEERS = 8;
@@ -266,10 +266,11 @@ static struct HouseClock {
   int32_t err = 0;                                     // last measured offset from the keeper (ms)
 } hc;
 
-// Boom Fireworks on several boards: a bang one board's mic hears goes to the others (t1 = its power),
-// so every strip bursts whichever mic was nearest. The effect sets `out`; hcLoop sends it.
-static struct { uint8_t out, power, n; uint32_t outAt, at; } hcBoom = {};   // n counts the bangs received
-constexpr uint32_t BOOM_FRESH_MS = 300;                // a bang from another board older than this is stale
+// Boom Fireworks with two mics: a board whose lights are driven by another one (the Exterior box, for East
+// and South) listens with its own mic and tells the driving board about bangs (t1 = how far above the
+// background, t2 = the background). That board runs the effect, so all its strips burst together.
+static struct { uint8_t above, floor, n; uint32_t at; uint16_t sent, got; } hcBang = {};   // n changes with each bang received
+constexpr uint32_t BANG_FRESH_MS = 300;                // a bang older than this is stale
 
 inline uint32_t hcNow() { return millis() + hc.tb; }
 inline uint32_t hcAge() { return hc.age + (millis() - hc.ageAt) / 100; }
@@ -438,8 +439,9 @@ void hcReceive() {
     if (memcmp(h.magic, "CFXS", 4) || h.ver != HC_VER || !memcmp(h.mac, hc.mac, 6)) continue;
     if (h.type == HC_PING) { hcSend(HC_PONG, from, port, nullptr, 0, h.t1, rx); continue; }
     if (h.type == HC_PONG) { hcPong(h, rxMs); continue; }
-    if (h.type == HC_BOOM) {
-      if (h.t1) { hcBoom.power = (uint8_t)min(h.t1, (uint32_t)255); hcBoom.at = rxMs; hcBoom.n++; }
+    if (h.type == HC_BANG) {
+      hcBang.above = (uint8_t)min(h.t1, (uint32_t)255); hcBang.floor = (uint8_t)min(h.t2, (uint32_t)255);
+      hcBang.at = rxMs; hcBang.n++; hcBang.got++;
       continue;
     }
     if (h.type != HC_HELLO) continue;
@@ -501,10 +503,6 @@ void hcLoop() {
   } else if (!on && hc.up) { hc.udp.stop(); hc.up = false; }
   if (hc.up) {
     hcReceive();
-    if (hcBoom.out) {                                  // straight to each board: Wi-Fi holds broadcasts back
-      for (const auto &p : hcPeers) if (peerUp(p)) hcSend(HC_BOOM, p.ip, HC_PORT, nullptr, 0, hcBoom.out, 0);
-      hcBoom.out = 0;
-    }
     hcElect();
     const uint32_t ms = millis();
     if (hc.leader >= 0 && ms - hc.pingAt >= (!hc.synced || hc.ns < 4 ? 250u : 2000u)) {
@@ -857,7 +855,7 @@ const char _data_sunrise[] PROGMEM = "Sunrise@Minutes,,,,,Sunset;;;1;sx=60,o1=0"
 //   Fade         - how long trails linger
 //   Cooldown     - minimum time between triggers (stops one boom echoing into many)
 //   Big-boom flash, Show mic level (tuning aid: a level meter on the first pixels)
-// Boards running it share what they hear, so a bang near one sets off all of them.
+// Bangs heard by a board whose lights this one drives count too (see earLoop).
 // Without the mic (AudioReactive off) it launches at random so it is never just dark.
 
 struct Boom {
@@ -874,7 +872,7 @@ struct BoomState {
   uint32_t lastBoom;  // ms of the last trigger
   uint32_t flashUntil;
   uint32_t lastStep;
-  uint8_t  heard;     // bangs from other boards already dealt with (hcBoom.n)
+  uint8_t  heard;     // the other mic's bangs already dealt with (hcBang.n)
 };
 constexpr uint8_t MAX_BOOMS = 12;
 
@@ -901,31 +899,74 @@ void launchBoom(Boom *b, int len, uint8_t power) {
   }
 }
 
+// loudness for spotting bangs, 0-255 (false: no mic)
+bool bangLevel(float &level) {
+  um_data_t *um = nullptr;
+  if (!UsermodManager::getUMData(&um, USERMOD_ID_AUDIOREACTIVE) || !um || um->u_size < 3) return false;
+  const float smth = *(float *)um->u_data[0];             // smoothed volume 0-255
+  const uint8_t *fft = (const uint8_t *)um->u_data[2];   // 16 frequency channels 0-255
+  const uint8_t bass = max(fft[0], max(fft[1], fft[2])); // ~43-215 Hz: where a bang's thump lives
+  level = (bass * 2.0f + smth) / 3.0f;
+  return true;
+}
+
+// how far above the background a sound has to jump: sensitivity 255 -> 8, 170 (default) -> 24, 0 -> ~150
+float bangThresh(uint8_t sensitivity) {
+  const float x = 255 - sensitivity;
+  return 8.0f + x * x * 0.00218f;
+}
+
+uint8_t bangPower(float above, float floor, float thresh) {
+  const float span = max(20.0f, 255.0f - floor - thresh);
+  return (uint8_t)constrain(60.0f + (above - thresh) * 195.0f / span, 60.0f, 255.0f);
+}
+
+// While another board drives this one's lights, listen for bangs and report them to it. It applies its own
+// Sensitivity, so anything that might count is sent, at its loudest (the top of the jump, 40 ms on).
+// WLED stops the mic while the lights are driven from outside, except with Sound Sync set to Send.
+void earLoop() {
+  static float floor = 20.0f, prev = 0, peak = 0;
+  static uint32_t stepAt = 0, bangAt = 0;
+  static bool rising = false;
+  const uint32_t ms = millis();
+  if (ms - stepAt < 20) return;
+  const bool fresh = ms - stepAt > 1000;               // just started listening
+  float level = 0;
+  if (!realtimeMode || realtimeOverride || !hc.up || (uint32_t)realtimeIP == 0 || !bangLevel(level)) { rising = false; return; }
+  stepAt = ms;
+  if (fresh) { floor = max(20.0f, level); prev = level; return; }
+  const float above = level - floor;
+  const bool sudden = level - prev > bangThresh(255) * 0.5f;
+  prev = level;
+  floor += (level - floor) * (level > floor ? 0.004f : 0.05f);
+  if (rising) {
+    if (above > peak) peak = above;
+    if (ms - bangAt >= 40) {
+      rising = false;
+      hcSend(HC_BANG, (uint32_t)realtimeIP, HC_PORT, nullptr, 0, (uint32_t)constrain(peak, 1.0f, 255.0f), (uint32_t)constrain(floor, 0.0f, 255.0f));
+      hcBang.sent++;
+    }
+  } else if (above > bangThresh(255) && sudden && ms - bangAt > 160) { rising = true; bangAt = ms; peak = above; }
+}
+
 void mode_boom_fireworks() {
   const int len = SEGLEN;
   if (len < 3 || !SEGENV.allocateData(sizeof(BoomState) + sizeof(Boom) * MAX_BOOMS)) { staticFallback(); return; }
   BoomState *st = reinterpret_cast<BoomState *>(SEGENV.data);
   Boom *booms = reinterpret_cast<Boom *>(SEGENV.data + sizeof(BoomState));
 
-  if (SEGENV.call == 0) { SEGMENT.fill(BLACK); st->floor = 20.0f; st->heard = hcBoom.n; }
+  if (SEGENV.call == 0) { SEGMENT.fill(BLACK); st->floor = 20.0f; st->heard = hcBang.n; }
 
   // ---- listen
-  um_data_t *um = nullptr;
-  const bool haveMic = UsermodManager::getUMData(&um, USERMOD_ID_AUDIOREACTIVE) && um && um->u_size >= 3;
   float level = 0;
-  if (haveMic) {
-    const float smth = *(float *)um->u_data[0];             // smoothed volume 0-255
-    const uint8_t *fft = (const uint8_t *)um->u_data[2];   // 16 frequency channels 0-255
-    const uint8_t bass = max(fft[0], max(fft[1], fft[2])); // ~43-215 Hz: where a bang's thump lives
-    level = (bass * 2.0f + smth) / 3.0f;
-  }
+  const bool haveMic = bangLevel(level);
 
   const uint32_t now = strip.now;
   if (now - st->lastStep < 20) return;   // run the simulation at ~50 updates/s
   st->lastStep = now;
 
   // ---- detect a bang: a sudden jump well above the background
-  const float thresh = 8.0f + (255 - SEGMENT.speed) * 0.45f;        // sensitivity 255 -> 8, 0 -> ~123
+  const float thresh = bangThresh(SEGMENT.speed);
   const uint16_t cooldown = 40 + SEGMENT.custom2 * 2;               // 40 .. 550 ms
   const float above = level - st->floor;
   const bool sudden = (level - st->prev) > thresh * 0.5f;
@@ -936,19 +977,16 @@ void mode_boom_fireworks() {
   uint8_t power = 0;
   if (haveMic) {
     if (above > thresh && sudden && now - st->lastBoom > cooldown) {
-      const float span = max(20.0f, 255.0f - st->floor - thresh);
-      power = (uint8_t)constrain(60.0f + (above - thresh) * 195.0f / span, 60.0f, 255.0f);
+      power = bangPower(above, st->floor, thresh);
     }
   } else if (hw_random8() < 3 && now - st->lastBoom > 400) {
     power = hw_random8(60, 255);   // demo mode
   }
-  if (power && haveMic && millis() - hcBoom.outAt > 60) {               // tell the other boards (once, not per segment)
-    hcBoom.out = power; hcBoom.outAt = millis();
-  }
-  // a bang another board heard; if this board heard it too, the cooldown drops the second one
-  if (st->heard != hcBoom.n) {
-    st->heard = hcBoom.n;
-    if (!power && millis() - hcBoom.at < BOOM_FRESH_MS && now - st->lastBoom > cooldown) power = hcBoom.power;
+  // the other mic: if this one heard it too, the cooldown drops the second one
+  if (st->heard != hcBang.n) {
+    st->heard = hcBang.n;
+    if (!power && hcBang.above > thresh && millis() - hcBang.at < BANG_FRESH_MS && now - st->lastBoom > max(cooldown, (uint16_t)150))
+      power = bangPower(hcBang.above, hcBang.floor, thresh);
   }
   if (power) {
     st->lastBoom = now;
@@ -4227,7 +4265,7 @@ class CoastalFxUsermod : public Usermod {
   // the house clock: keeps this board's effects in step with the other boards;
   // the Roofline link: strips next to each other run as one when they share a look
   // the guard: keeps the lights' setup safe when memory runs low (see above)
-  void loop() override { hcLoop(); lkLoop(); gdLoop(); }
+  void loop() override { hcLoop(); earLoop(); lkLoop(); gdLoop(); }
   void onStateChange(uint8_t mode) override { gd.snapAt = millis() + 2000; }
   // Until 2026-12-31 the guard took the cleared sections for the fault it watches for and restarted the board
   // 3 s into every update, so a board with 3 or more sections (the patio box) could never take one.
@@ -4250,6 +4288,12 @@ class CoastalFxUsermod : public Usermod {
     if (lkStatus[0]) {
       JsonArray link = user.createNestedArray(F("Coastal FX link"));
       link.add(lkStatus);
+    }
+    if (hcBang.sent || hcBang.got) {
+      char bg[64];
+      snprintf_P(bg, sizeof(bg), PSTR("bangs: %u sent, %u from the other box"), hcBang.sent, hcBang.got);
+      JsonArray ear = user.createNestedArray(F("Coastal FX mics"));
+      ear.add(bg);
     }
     char ny[60];
     nyeStatus(ny, sizeof(ny));
