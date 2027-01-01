@@ -3713,7 +3713,6 @@ const uint32_t NY_PARTY[6] = {
   RGBW32(190, 0, 255, 0),     // violet
   RGBW32(0, 230, 90, 0),      // green
 };
-constexpr float NY_LOAD = 0.32f;
 constexpr int32_t NY_NONE = INT32_MIN;
 struct NyeState { uint32_t last, tt, showAt, sharedT; float rem; uint8_t look; };
 
@@ -3886,18 +3885,7 @@ void mode_new_years_eve() {
     st->showAt = fxMark(SX_NYE, SK_OWN_CLOCK + 0, SEGMENT.speed, entered || rejoined ? S : st->showAt);
     show((int32_t)((S - st->showAt) % 62000UL) - 34000, 30000, 24000, true);
   }
-  // A power cap: the count and the flash light the whole strip at once, and a dip in the supply would
-  // restart the board right at midnight. The patio box has restarted at 786 mA (WLED's estimate, with the
-  // 205 mA it counts when everything is dark) and run for hours at 588, so the effect stays under about 600
-  // there: on average a pixel gets at most NY_LOAD of one chip at full, after the board's brightness.
-  float load = 0;
-  for (int i = 0; i < len; i++) {
-    const Rgbw c = unpackC(packC(buf[i]));
-    for (const float v : { c.r, c.g, c.b, c.w }) { const float x = v / 255.0f; load += x * x * sqrtf(x); }   // gamma, about
-    buf[i] = c;
-  }
-  load *= strip.getBrightness() / 255.0f / len;
-  if (load > NY_LOAD) { const float k = powf(NY_LOAD / load, 0.4f); for (int i = 0; i < len; i++) buf[i] = scaleC(buf[i], k); }
+  // (Until 2027-01-01 a power cap held this under 600 mA; the strips now have power at both ends.)
   for (int i = 0; i < len; i++) SEGMENT.setPixelColor(i, packC(buf[i]));
 }
 const char _data_new_years_eve[] PROGMEM =
@@ -4218,6 +4206,47 @@ void gdStatus(char *out, size_t n) {
 
 // ---------------------------------------------------------------- usermod
 
+// ---------------------------------------------------------------- Vivid: brighter colors, same hues
+// Zach, 2027-01-01: "Make the brightness of all my other scenes as bright as possible too." The scenes are
+// all at full brightness already; what holds them back is the color gamma (2.8): a pixel an effect draws at
+// half comes out at 14%. Just before the gamma, every pixel's largest channel is lifted (m -> m^0.6) and the
+// others by the same factor, so the mix of colors, and with it the hue, stays exactly as drawn: half now
+// comes out at 31%, full stays full, black stays black. Where the white chip does the work alone (white
+// stripes, Warm White), red, green and blue join in as warm white.
+// Not for pixels another board sends (the Exterior box): they've been through this already.
+// Settings > Usermods > Coastal FX "vivid": 0 off ... 100 as above.
+static uint8_t vividPct = 100;
+static uint8_t vividLut[256];
+static uint8_t vividFor = 255;                         // the setting the table was made for (255: none yet)
+
+uint32_t vividPixel(uint32_t c) {
+  int R_ = R(c), G_ = G(c), B_ = B(c), W_ = W(c);
+  const int top = max(R_, max(G_, B_));
+  if (W_ > top) {
+    const int e = (W_ - top) * vividPct / 100;
+    R_ = min(255, R_ + e); G_ = min(255, G_ + e * 209 / 255); B_ = min(255, B_ + e * 148 / 255);
+  }
+  const int m = max(max(R_, G_), max(B_, W_));
+  if (!m) return 0;
+  const int to = vividLut[m];
+  return RGBW32((R_ * to + m / 2) / m, (G_ * to + m / 2) / m, (B_ * to + m / 2) / m, (W_ * to + m / 2) / m);
+}
+
+void vividDraw() {
+  if (!vividPct || (realtimeMode && !realtimeOverride)) return;
+  if (vividFor != vividPct) {
+    const float ex = 1.0f - 0.4f * vividPct / 100.0f;
+    vividLut[0] = 0;
+    for (int i = 1; i < 256; i++) vividLut[i] = (uint8_t)min(255.0f, 255.0f * powf(i / 255.0f, ex) + 0.5f);
+    vividFor = vividPct;
+  }
+  const unsigned n = strip.getLengthTotal();
+  for (unsigned i = 0; i < n; i++) {
+    const uint32_t c = strip.getPixelColorNoMap(i);
+    if (c) strip.setPixelColor(i, vividPixel(c));
+  }
+}
+
 class CoastalFxUsermod : public Usermod {
   uint8_t firstId = 255, lastId = 255;
 
@@ -4266,6 +4295,15 @@ class CoastalFxUsermod : public Usermod {
   // the Roofline link: strips next to each other run as one when they share a look
   // the guard: keeps the lights' setup safe when memory runs low (see above)
   void loop() override { hcLoop(); earLoop(); lkLoop(); gdLoop(); }
+  void handleOverlayDraw() override { vividDraw(); }
+  void addToConfig(JsonObject &root) override { root.createNestedObject(F("Coastal FX"))[F("vivid")] = vividPct; }
+  bool readFromConfig(JsonObject &root) override {
+    JsonObject top = root[F("Coastal FX")];
+    int v = vividPct;
+    const bool ok = !top.isNull() && getJsonValue(top[F("vivid")], v);
+    vividPct = (uint8_t)constrain(v, 0, 100);
+    return ok;
+  }
   void onStateChange(uint8_t mode) override { gd.snapAt = millis() + 2000; }
   // Until 2026-12-31 the guard took the cleared sections for the fault it watches for and restarted the board
   // 3 s into every update, so a board with 3 or more sections (the patio box) could never take one.
